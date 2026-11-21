@@ -65,6 +65,9 @@ async def get_notifications(
         raise HTTPException(status_code=404, detail="Пользователь не найден")
 
     notifications = []
+    if user.role in ('admin','chief_operator'):
+        from operations_api import alerts_for
+        notifications.extend(alerts_for(user,unread_only))
 
     if user.role == 'engineer':
         new_assignments = await db.execute(
@@ -123,7 +126,11 @@ async def get_unread_count(
         )
         count = count_result.scalar() or 0
     else:
-        count = 0
+        if user.role in ('admin','chief_operator'):
+            from operations_api import alerts_for
+            count = len(alerts_for(user,True))
+        else:
+            count = 0
 
     return {"unread_count": count}
 

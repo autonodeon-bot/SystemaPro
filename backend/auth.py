@@ -10,6 +10,10 @@ from typing import Optional
 import os
 from passlib.context import CryptContext
 import bcrypt
+from uuid import uuid4
+from database import get_db
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
 # Конфигурация JWT
 _SECRET_DEFAULT = "your-secret-key-change-in-production"
@@ -91,10 +95,12 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     else:
         expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     to_encode.update({"exp": expire})
+    to_encode.setdefault("iat", datetime.utcnow())
+    to_encode.setdefault("jti", str(uuid4()))
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
-def verify_token(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
+def decode_token(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
     """Проверка JWT токена (обязательная авторизация)"""
     try:
         if credentials is None:
@@ -120,7 +126,7 @@ def verify_token(credentials: Optional[HTTPAuthorizationCredentials] = Depends(s
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-def verify_token_optional(credentials: Optional[HTTPAuthorizationCredentials] = Depends(HTTPBearer(auto_error=False))):
+def decode_token_optional(credentials: Optional[HTTPAuthorizationCredentials] = Depends(HTTPBearer(auto_error=False))):
     """Проверка JWT токена (опциональная авторизация - как в версии 3.2.8)"""
     try:
         if credentials is None:
@@ -132,6 +138,30 @@ def verify_token_optional(credentials: Optional[HTTPAuthorizationCredentials] = 
             return None
         return username
     except (JWTError, Exception):
+        return None
+
+
+async def verify_token(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+                       db: AsyncSession = Depends(get_db)):
+    """Validate account and session generation on every authenticated request."""
+    from models import User
+    username = decode_token(credentials)
+    payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
+    user = (await db.execute(select(User).where(User.username == username))).scalar_one_or_none()
+    version = payload.get('sv', 0)  # Legacy sessions remain valid only until the first revocation.
+    if user is None or not user.is_active or type(version) is not int or version != user.session_version:
+        raise HTTPException(status_code=401, detail="Сеанс завершён. Войдите заново",
+                            headers={"WWW-Authenticate": "Bearer"})
+    return user.username
+
+
+async def verify_token_optional(credentials: Optional[HTTPAuthorizationCredentials] = Depends(HTTPBearer(auto_error=False)),
+                                db: AsyncSession = Depends(get_db)):
+    if credentials is None:
+        return None
+    try:
+        return await verify_token(credentials, db)
+    except HTTPException:
         return None
 
 def get_user_permissions(username: str, role: Optional[str] = None) -> list:

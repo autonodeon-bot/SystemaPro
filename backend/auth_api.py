@@ -17,6 +17,9 @@ from auth import (
 )
 from database import get_db
 from models import User
+from pydantic import BaseModel, SecretStr
+from uuid import UUID
+from security import enforce_password_policy
 from observability import get_logger, record_login
 from security import (
     AUTH_RATE_LIMIT,
@@ -107,6 +110,7 @@ async def login(
         db_user.last_login = now
         user_role = db_user.role
         token_subject = db_user.username
+        session_version = int(getattr(db_user, 'session_version', 0) or 0)
         await db.commit()
     else:
         record_login("fail")
@@ -117,7 +121,7 @@ async def login(
         )
 
     access_token = create_access_token(
-        data={"sub": token_subject, "role": user_role, "amr": ["pwd"]},
+        data={"sub": token_subject, "role": user_role, "amr": ["pwd"], "sv": session_version},
         expires_delta=timedelta(minutes=60 * 24),
     )
     record_login("success")
@@ -154,3 +158,61 @@ async def get_current_user(
         }
 
     raise HTTPException(status_code=404, detail="User not found")
+
+
+class PasswordChange(BaseModel):
+    current_password: SecretStr
+    new_password: SecretStr
+
+
+async def _locked_user(db, username):
+    user = (await db.execute(select(User).where(User.username == username)
+                            .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(404, 'Пользователь не найден')
+    return user
+
+
+def _revoke(user):
+    user.session_version = int(user.session_version or 0) + 1
+
+
+@router.post('/change-password')
+async def change_password(payload: PasswordChange, username: str = Depends(verify_token),
+                          db: AsyncSession = Depends(get_db)):
+    user = await _locked_user(db, username)
+    if not verify_password(payload.current_password.get_secret_value(), user.password_hash):
+        raise HTTPException(400, 'Текущий пароль неверен')
+    new = payload.new_password.get_secret_value()
+    enforce_password_policy(new, username=user.username)
+    if len(new.encode('utf-8')) > 72:
+        raise HTTPException(400, 'Пароль должен занимать не более 72 байт UTF-8')
+    if verify_password(new, user.password_hash):
+        raise HTTPException(400, 'Новый пароль должен отличаться от текущего')
+    user.password_hash = hash_password(new)
+    _revoke(user)
+    await db.commit()
+    return {'status': 'password_changed', 'reauthenticate': True}
+
+
+@router.post('/logout-all')
+async def logout_all(username: str = Depends(verify_token), db: AsyncSession = Depends(get_db)):
+    user = await _locked_user(db, username)
+    _revoke(user)
+    await db.commit()
+    return {'status': 'sessions_revoked', 'reauthenticate': True}
+
+
+@router.post('/users/{user_id}/logout-all')
+async def logout_user_sessions(user_id: UUID, username: str = Depends(verify_token),
+                               db: AsyncSession = Depends(get_db)):
+    actor = (await db.execute(select(User).where(User.username == username))).scalar_one_or_none()
+    if actor is None or actor.role not in ('admin', 'chief_operator'):
+        raise HTTPException(403, 'Недостаточно прав')
+    user = (await db.execute(select(User).where(User.id == user_id).with_for_update()
+                            .execution_options(populate_existing=True))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(404, 'Пользователь не найден')
+    _revoke(user)
+    await db.commit()
+    return {'status': 'sessions_revoked', 'user_id': str(user.id)}

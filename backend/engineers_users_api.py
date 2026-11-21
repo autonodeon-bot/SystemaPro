@@ -378,12 +378,13 @@ async def update_user(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Некорректный ID пользователя") from exc
 
-    result = await db.execute(select(User).where(User.id == user_uuid))
+    result = await db.execute(select(User).where(User.id == user_uuid).with_for_update().execution_options(populate_existing=True))
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
 
     try:
+        previous_role, previous_active = user.role, user.is_active
         if email is not None:
             user.email = email.strip() or None
         if full_name is not None:
@@ -398,6 +399,8 @@ async def update_user(
         if password:
             enforce_password_policy(password, username=user.username)
             user.password_hash = hash_password(password)
+        if password or user.role != previous_role or user.is_active != previous_active:
+            user.session_version = int(user.session_version or 0) + 1
 
         if engineer_id is not None:
             eng_raw = str(engineer_id).strip()

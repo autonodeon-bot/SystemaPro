@@ -27,8 +27,13 @@ Future<void> _open(WidgetTester tester, VesselGeometry geometry, String key,
           measuredPointIds: measured,
           initialGeometry: geometry.data,
           draftKey: key)));
-  await tester
-      .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 600)));
+  for (var n = 0; n < 100; n++) {
+    final dynamic state = tester.state(find.byType(VesselConstructorV2Screen));
+    if (state.ready == true) break;
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump();
+  }
   await tester.pumpAndSettle();
   expect(tester.takeException(), isNull);
 }

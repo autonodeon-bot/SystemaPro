@@ -4,7 +4,7 @@ import math
 ELEMENT_NAMES = {
     'nozzle': 'Штуцер', 'manway': 'Люк', 'instrument': 'Бобышка КИП',
     'drain': 'Дренаж', 'vent': 'Воздушник', 'pad': 'Укрепляющая накладка',
-    'support': 'Опора', 'lug': 'Строповая проушина',
+    'support': 'Опора', 'lug': 'Строповая проушина', 'valve':'Кран', 'elbow':'Отвод',
 }
 
 
@@ -60,8 +60,17 @@ def draw_elements(draw, elements, layout, font, horizontal=False):
             draw.text((x+dx+3,y+dy-5),str(i+1),fill=ink,font=font)
 
 
-def draw_symbol(draw, x, y, kind, ink='#245a91'):
+def draw_symbol(draw, x, y, kind, ink='#245a91', rotation=0):
     r = 10
+    if kind in ('valve','elbow'):
+        angle=math.radians(rotation)
+        def line(points):
+            draw.line([(x+a*math.cos(angle)-b*math.sin(angle),y+a*math.sin(angle)+b*math.cos(angle)) for a,b in points],fill=ink,width=2)
+        if kind=='valve':
+            line([(-14,-10),(14,10),(14,-10),(-14,10),(-14,-10)]);line([(0,0),(0,-18)]);line([(-9,-18),(9,-18)])
+        else:
+            line([(-14,10),(0,10),(7,7),(10,0),(10,-14)]);line([(-14,2),(0,2),(2,0),(2,-14)])
+        return
     if kind in ('support', 'pad'):
         draw.rectangle((x-r,y-r*.75,x+r,y+r*.75),outline=ink,width=2)
         if kind == 'support': draw.line((x-14,y+r,x+14,y+r),fill=ink,width=2)

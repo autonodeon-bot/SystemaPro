@@ -21,8 +21,8 @@ def credentials(token):
 
 def test_legacy_token_and_claims_remain_valid(monkeypatch):
     monkeypatch.setattr(auth, "SECRET_KEY", KEY)
-    assert auth.verify_token(credentials(LEGACY)) == "legacy-user"
-    assert auth.verify_token_optional(credentials(LEGACY)) == "legacy-user"
+    assert auth.decode_token(credentials(LEGACY)) == "legacy-user"
+    assert auth.decode_token_optional(credentials(LEGACY)) == "legacy-user"
     claims = jwt.decode(LEGACY, KEY, algorithms=["HS256"])
     assert claims["role"] == "engineer"
     assert claims["amr"] == ["pwd", "totp"]
@@ -37,6 +37,6 @@ def test_legacy_token_and_claims_remain_valid(monkeypatch):
 def test_invalid_tokens_fail_closed(monkeypatch, token):
     monkeypatch.setattr(auth, "SECRET_KEY", KEY)
     with pytest.raises(HTTPException) as exc:
-        auth.verify_token(credentials(token))
+        auth.decode_token(credentials(token))
     assert exc.value.status_code == 401
-    assert auth.verify_token_optional(credentials(token)) is None
+    assert auth.decode_token_optional(credentials(token)) is None

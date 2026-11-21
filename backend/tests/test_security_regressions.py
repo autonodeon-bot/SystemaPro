@@ -19,7 +19,7 @@ def security_app(monkeypatch):
     # Real JWT validation and real router serialization; only persistence is mocked.
     monkeypatch.setattr(limiter, "enabled", False)
     user = SimpleNamespace(id="test-user", username="alice", email="alice@test.invalid",
-                           role="engineer", is_active=True, failed_login_count=0,
+                           role="engineer", is_active=True, session_version=0, failed_login_count=0,
                            locked_until=None, password_hash=hash_password("Correct-password-42"),
                            totp_enabled=True, totp_secret=pyotp.random_base32(),
                            totp_recovery_codes=[hash_recovery_code("ABCD-EFGH")])
@@ -110,7 +110,7 @@ async def test_inactive_and_unauthenticated_cannot_setup(security_app):
     app, user, db = security_app
     user.is_active = False
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as c:
-        assert (await c.post("/api/auth/2fa/setup", headers=auth_headers())).status_code == 403
+        assert (await c.post("/api/auth/2fa/setup", headers=auth_headers())).status_code == 401
         assert (await c.post("/api/auth/2fa/setup")).status_code in (401, 403)
     db.commit.assert_not_awaited()
 

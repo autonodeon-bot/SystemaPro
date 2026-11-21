@@ -16,8 +16,8 @@ from auth import (
     hash_password,
     require_permission,
     verify_password,
-    verify_token,
-    verify_token_optional,
+    decode_token as verify_token,
+    decode_token_optional as verify_token_optional,
 )
 from auth_api import get_current_user, login
 

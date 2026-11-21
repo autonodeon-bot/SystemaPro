@@ -1,0 +1,9 @@
+[Unit]
+Description=SystemaPro isolated PostgreSQL and attachment restore drill
+Requires=docker.service
+After=docker.service
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/flock -w 600 /run/systemapro-backup.lock /usr/bin/python3 /opt/es-td-ngo/tools/systemapro_ops.py restore
+TimeoutStartSec=1800

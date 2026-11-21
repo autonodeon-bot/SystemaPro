@@ -1,0 +1,8 @@
+[Unit]
+Description=SystemaPro daily backup at 02:00 Moscow
+[Timer]
+OnCalendar=*-*-* 23:00:00 UTC
+Persistent=true
+RandomizedDelaySec=0
+[Install]
+WantedBy=timers.target

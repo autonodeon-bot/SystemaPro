@@ -1,4 +1,7 @@
+import 'operations_status_screen.dart';
+import '../services/auth_service.dart';
 import '../theme/app_colors.dart';
+import 'session_security_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -40,6 +43,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          FutureBuilder(
+              future: AuthService().getCurrentUser(),
+              builder: (context, snapshot) => ['admin', 'chief_operator']
+                      .contains(snapshot.data?.role)
+                  ? ListTile(
+                      leading: const Icon(Icons.monitor_heart),
+                      title: const Text('Состояние системы'),
+                      onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const OperationsStatusScreen())))
+                  : const SizedBox.shrink()),
+          ListTile(
+              leading: const Icon(Icons.security),
+              title: const Text('Пароль и сеансы'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const SessionSecurityScreen()))),
           Card(
             color: AppColors.surface(context),
             child: Column(

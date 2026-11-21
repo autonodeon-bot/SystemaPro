@@ -25,7 +25,7 @@ def normalize_v2(raw: dict) -> dict:
         raise ValueError('Invalid orientation')
     ids = {}
     for key, maximum in [('parts', 300), ('elements', 250), ('welds', 200),
-                         ('control_points', 500), ('control_zones', 1000)]:
+                         ('control_points', 500), ('control_zones', 1000), ('dimension_annotations', 200)]:
         items = g.setdefault(key, [])
         if not isinstance(items, list) or len(items) > maximum:
             raise ValueError(f'{key}: invalid collection or too many entries')
@@ -122,6 +122,16 @@ def normalize_v2(raw: dict) -> dict:
                 raise ValueError('Interval must satisfy 0 <= start < end <= 1')
         elif c.get('kind') != 'whole':
             raise ValueError('Invalid coverage')
+    for annotation in g['dimension_annotations']:
+        if annotation.get('kind') != 'dimension' or annotation.get('owner_id') not in part_ids:
+            raise ValueError('Dimension references missing part')
+        if not isinstance(annotation.get('label',''),str) or len(annotation.get('label',''))>200:
+            raise ValueError('Dimension label is too long')
+        if abs(finite(annotation.get('offset',20),'dimension offset'))>1000:raise ValueError('Dimension offset outside limits')
+        for end in ('a','b'):
+            point=annotation.get(end,{})
+            if not isinstance(point,dict) or any(not 0<=finite(point.get(axis),'dimension coordinate')<=1 for axis in ('u','v')):
+                raise ValueError('Dimension coordinate outside 0..1')
     for section in g.get('sections', []):
         owner = ids.get(section.get('owner_id'))
         if not owner or section.get('kind') not in ('ovality','weld_profile'):
@@ -291,6 +301,30 @@ def render_v2(g: dict, width: int, height: int, *, detail: str | None = None, la
             tx,ty=(mx-48,my-36) if along_x else (mx+14,my-20)
             d.line([(mx,my-7 if along_x else my),(tx+8,ty+13)],fill='black',width=1)
             d.text((tx,ty),z['designation']+' · '+ '/'.join(z['planned_methods']),font=_font(11),fill='black')
+    for annotation in g.get('dimension_annotations',[]):
+        if annotation.get('archived'):continue
+        owner=parts[annotation['owner_id']];r=rects.get(owner['id'])
+        if r is None:continue
+        def project_dimension(point):
+            u,v=point['u'],point['v']
+            if exterior_b and owner.get('side')=='B':u=1-u
+            if owner['kind']=='shell' and not horizontal:u,v=v,u
+            return r[0]+u*(r[2]-r[0]),r[1]+v*(r[3]-r[1])
+        a,b=project_dimension(annotation['a']),project_dimension(annotation['b']);dx,dy=b[0]-a[0],b[1]-a[1];length=math.hypot(dx,dy) or 1
+        nx,ny=-dy/length,dx/length;offset=annotation.get('offset',20)
+        A,B=(a[0]+nx*offset,a[1]+ny*offset),(b[0]+nx*offset,b[1]+ny*offset)
+        if svg:d.begin_entity(annotation['id'])
+        d.line([a,(A[0]+nx*5,A[1]+ny*5)],fill='gray');d.line([b,(B[0]+nx*5,B[1]+ny*5)],fill='gray');d.line([A,B],fill='black')
+        for x,y in (A,B):d.line([(x-nx*5,y-ny*5),(x+nx*5,y+ny*5)],fill='black')
+        text=annotation.get('label','').strip()
+        if not text:
+            dims=owner.get('dimensions',{});diameter=dims.get('diameter_mm');axial=dims.get('length_mm') if owner['kind']=='shell' else diameter
+            if diameter and axial:
+                mm=math.hypot((annotation['a']['u']-annotation['b']['u'])*axial,(annotation['a']['v']-annotation['b']['v'])*diameter*(math.pi if owner['kind']=='shell' else 1))
+                text=f'{mm:.1f} мм'
+            else:text='Размер не задан'
+        d.text(((A[0]+B[0])/2,(A[1]+B[1])/2-18),text,font=_font(11),fill='black')
+        if svg:d.end_entity()
     marks={}
     label_boxes=[]
     for e in g['elements']+g['control_points']:
@@ -315,7 +349,7 @@ def render_v2(g: dict, width: int, height: int, *, detail: str | None = None, la
                 if e['kind']=='manway':d.ellipse((x-rr*.87,y-rr*.87,x+rr*.87,y+rr*.87),outline='black',width=1)
                 d.line([(x-rr-4,y),(x+rr+4,y)],fill='gray');d.line([(x,y-rr-4),(x,y+rr+4)],fill='gray')
             elif e['kind']=='support':d.rectangle((x-6,y-20,x+6,y+20),outline='black',fill='black',width=1)
-            else:draw_symbol(d,x,y,e['kind'])
+            else:draw_symbol(d,x,y,e['kind'],rotation=e.get('symbol_rotation_deg',0))
             label=e['designation']
             for w in g['welds']:
                 if w['kind']!='attachment' or w['geometry']['element_id']!=e['id']:continue

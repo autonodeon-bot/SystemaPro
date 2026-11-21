@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 from vessel_snapshot_api import router as snapshot_router
 router.include_router(snapshot_router)
+from vessel_assets_api import router as assets_router
+router.include_router(assets_router)
 
 
 @router.get('/api/vessel-scheme/capabilities')

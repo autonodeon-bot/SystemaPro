@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Date, DateTime, Text, JSON, ForeignKey, Numeric, Boolean
+from sqlalchemy import Column, String, Integer, Date, DateTime, Text, JSON, ForeignKey, Numeric, Boolean, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.sql import func
 import uuid
@@ -275,6 +275,7 @@ class User(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     username = Column(String(100), unique=True, nullable=False, index=True)
     password_hash = Column(String(255), nullable=False)
+    session_version = Column(Integer, default=0, server_default='0', nullable=False)
     email = Column(String(255))
     full_name = Column(String(255))
     role = Column(String(50), default="engineer")  # admin, chief_operator, engineer
@@ -292,6 +293,21 @@ class User(Base):
     locked_until = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+class VesselEditorAsset(Base):
+    __tablename__ = 'vessel_editor_assets'
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    kind = Column(String(20), nullable=False)
+    inspection_id = Column(UUID(as_uuid=True), ForeignKey('inspections.id', ondelete='CASCADE'), nullable=True)
+    owner_user_id = Column(UUID(as_uuid=True), ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    model_id = Column(String(120), nullable=False)
+    revision = Column(Integer, nullable=False, default=0)
+    fingerprint = Column(String(64), nullable=False)
+    name = Column(String(200), nullable=False)
+    snapshot = Column(JSONB, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    __table_args__ = (UniqueConstraint('inspection_id','model_id','revision','fingerprint',name='uq_vessel_revision'),)
+
 
 class HierarchyEngineerAssignment(Base):
     """Назначения инженеров по иерархии (предприятие / филиал / цех / тип оборудования / оборудование)"""
@@ -365,7 +381,7 @@ class Inspection(Base):
     data = Column(JSONB)  # Данные обследования в формате JSON
     gps_coordinates = Column(JSONB)  # GPS координаты места обследования
     is_archived = Column(Boolean, default=False, nullable=False)
-    # П.5.1 — Soft-delete: запись помечается как удалённая, физически удаляется через 60 дней
+    # П.5.1 — Soft-delete: запись помечается как удалённая, физически удаляется не ранее чем через 30 дней
     is_deleted  = Column(Boolean, default=False, nullable=False, index=True)
     deleted_at  = Column(DateTime(timezone=True), nullable=True)
     deleted_by  = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)

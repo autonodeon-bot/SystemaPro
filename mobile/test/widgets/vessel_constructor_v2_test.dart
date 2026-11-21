@@ -1,3 +1,4 @@
+import 'package:es_td_ngo_mobile/services/vessel_editor_assets.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -90,6 +91,11 @@ void main() {
     expect(store.geometry.elements.length, 1);
     await store.discard();
     expect(await restored.readDraft(), isNull);
+    final history = await VesselEditorAssets.list('revision', 'store-test');
+    expect(history.length, greaterThanOrEqualTo(2));
+    expect(history.any((r) => (r['data']['elements'] as List).isEmpty), true);
+    expect(
+        history.any((r) => (r['data']['elements'] as List).isNotEmpty), true);
     store.dispose();
     restored.dispose();
   });

@@ -100,7 +100,7 @@ const InspectionsTrash: React.FC = () => {
             Корзина обследований
           </h1>
           <p className="text-app-text3 text-sm mt-1">
-            Мягко удалённые обследования хранятся 60 дней, после чего удаляются автоматически
+            Мягко удалённые обследования хранятся 30 дней, после чего удаляются автоматически
           </p>
         </div>
         <div className="flex gap-2 flex-wrap">
@@ -115,19 +115,13 @@ const InspectionsTrash: React.FC = () => {
           {isAdmin && (
             <>
               <button
-                onClick={() => purge(60)}
+                onClick={() => purge(30)}
                 disabled={purging}
                 className="flex items-center gap-2 px-3 py-2 bg-orange-700 hover:bg-orange-600 text-white rounded-lg text-sm transition"
               >
-                <Shield size={14} /> Очистить (60+ дней)
+                <Shield size={14} /> Очистить (30+ дней)
               </button>
-              <button
-                onClick={() => purge(0)}
-                disabled={purging}
-                className="flex items-center gap-2 px-3 py-2 bg-red-700 hover:bg-red-600 text-white rounded-lg text-sm transition"
-              >
-                <Trash2 size={14} /> Очистить всё
-              </button>
+
             </>
           )}
         </div>
@@ -137,7 +131,7 @@ const InspectionsTrash: React.FC = () => {
       <div className="bg-yellow-900/20 border border-yellow-700/50 rounded-xl p-4 flex gap-3">
         <AlertTriangle size={20} className="text-yellow-400 shrink-0 mt-0.5" />
         <div className="text-sm text-yellow-200">
-          <strong>П.5.1 — Защита от случайного удаления.</strong> Удалённые обследования хранятся здесь 60 дней.
+          <strong>П.5.1 — Защита от случайного удаления.</strong> Удалённые обследования хранятся здесь 30 дней.
           Восстановить может автор записи, старший оператор или администратор.
           По истечении срока запись удаляется физически вместе с файлами отчётов.
         </div>
@@ -202,12 +196,12 @@ const InspectionsTrash: React.FC = () => {
                     <td className="px-4 py-3">
                       <span className={`text-sm ${daysColor(item.days_left_to_restore)}`}>
                         {item.days_left_to_restore !== null
-                          ? `${item.days_left_to_restore} дн.`
+                          ? item.days_left_to_restore===0?'Ожидает очистки':`${item.days_left_to_restore} дн.`
                           : '—'}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-center">
-                      {(item.days_left_to_restore === null || item.days_left_to_restore > 0) ? (
+                      {(
                         <button
                           onClick={() => restore(item.id)}
                           disabled={restoringId === item.id}
@@ -216,8 +210,6 @@ const InspectionsTrash: React.FC = () => {
                           <RotateCcw size={12} className={restoringId === item.id ? 'animate-spin' : ''} />
                           Восстановить
                         </button>
-                      ) : (
-                        <span className="text-xs text-red-400">Срок истёк</span>
                       )}
                     </td>
                   </tr>

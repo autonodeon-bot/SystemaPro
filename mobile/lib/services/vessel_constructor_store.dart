@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../models/vessel_geometry.dart';
 import 'database_service.dart';
+import 'vessel_editor_assets.dart';
 
 class VesselConstructorStore extends ChangeNotifier {
   VesselGeometry geometry;
@@ -9,11 +10,13 @@ class VesselConstructorStore extends ChangeNotifier {
   final String draftKey;
   final List<VesselEntity> _undo = [], _redo = [];
   String? selection;
+  Set<String> selectionIds = {};
   int step = 0;
   String saveStatus = 'Изменений нет';
   Timer? _timer;
   Future<void> _writes = Future.value();
   bool _disposed = false;
+  bool _recordedInitial = false;
   VesselConstructorStore(this.geometry, this.draftKey) {
     baseGeometry = VesselGeometry.copy(geometry.data);
   }
@@ -27,10 +30,16 @@ class VesselConstructorStore extends ChangeNotifier {
       geometry = VesselGeometry(before);
       rethrow;
     }
+    if (!_recordedInitial) {
+      _recordedInitial = true;
+      _writes = _writes
+          .catchError((_) {})
+          .then((_) => VesselEditorAssets.revision(draftKey, before));
+    }
     _undo.add(before);
     if (_undo.length > 50) _undo.removeAt(0);
     _redo.clear();
-    geometry.data['revision'] = (geometry.data['revision'] as num).toInt() + 1;
+    geometry.data['revision'] = (before['revision'] as num).toInt() + 1;
     changed();
   }
 
@@ -65,6 +74,7 @@ class VesselConstructorStore extends ChangeNotifier {
     geometry = VesselGeometry.load(
         Map<String, dynamic>.from(draft['geometry'] as Map));
     selection = draft['selection'] as String?;
+    selectionIds = Set<String>.from(draft['selection_ids'] as List? ?? []);
     step = (draft['step'] as num? ?? 0).toInt();
     saveStatus = 'Черновик восстановлен';
     notifyListeners();
@@ -76,11 +86,15 @@ class VesselConstructorStore extends ChangeNotifier {
       'geometry': VesselGeometry.copy(geometry.data),
       'base_geometry': baseGeometry,
       'selection': selection,
+      'selection_ids': selectionIds.toList(),
       'step': step,
       'saved_at': DateTime.now().toIso8601String()
     };
-    _writes = _writes.catchError((_) {}).then((_) =>
-        DatabaseService.saveDraft(draftKey, 'vessel_constructor', snapshot));
+    _writes = _writes.catchError((_) {}).then((_) async {
+      await DatabaseService.saveDraft(draftKey, 'vessel_constructor', snapshot);
+      await VesselEditorAssets.revision(
+          draftKey, snapshot['geometry'] as Map<String, dynamic>);
+    });
     return _writes.then((_) {
       saveStatus = 'Сохранено на устройстве';
       if (!_disposed) notifyListeners();

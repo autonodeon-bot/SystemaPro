@@ -1,0 +1,8 @@
+[Unit]
+Description=SystemaPro health and backup freshness check
+After=docker.service
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/es-td-ngo/tools/systemapro_ops.py health
+TimeoutStartSec=90

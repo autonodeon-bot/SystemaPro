@@ -262,6 +262,16 @@ String exportVesselSvg(VesselGeometry model,
       break;
     }
   }
+  for (final entry in layout.dimensionLines.values) {
+    final delta = entry.$2 - entry.$1,
+        tick = delta.distance == 0
+            ? const Offset(0, 5)
+            : Offset(-delta.dy, delta.dx) / delta.distance * 5;
+    line(entry.$1, entry.$2);
+    line(entry.$1 - tick, entry.$1 + tick);
+    line(entry.$2 - tick, entry.$2 + tick);
+    text(entry.$4, entry.$3.dx, entry.$3.dy - 7, font: 11);
+  }
   final annotations = vesselDimensionLabels(layout, layer);
   for (var n = 0; n < annotations.length; n++) {
     final at = Offset(size.width * .64,

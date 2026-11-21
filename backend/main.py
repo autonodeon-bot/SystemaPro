@@ -26,6 +26,7 @@ from shared import metrics as _metrics
 
 # ─── Routers ──────────────────────────────────────────────────────────────────
 from auth_api import router as auth_router
+from operations_api import router as operations_router
 from auth_2fa_api import router as auth_2fa_router
 from access_management import router as access_router
 from hierarchy_management import router as hierarchy_router
@@ -64,7 +65,7 @@ from report_assistant_api import router as report_assistant_router
 app = FastAPI(
     title="Монитор — API (SystemaPro)",
     description="API платформы «Монитор»: единая система технической диагностики нефтегазового оборудования (ЕС ТД НГО / SystemaPro). Учёт оборудования, задания, обследования, отчёты.",
-    version="3.7.44",
+    version="3.7.45",
     openapi_tags=[
         {"name": "auth", "description": "Авторизация и пользователи"},
         {"name": "assignments", "description": "Задания"},
@@ -82,7 +83,7 @@ app = FastAPI(
 )
 
 # ─── Observability (Sentry + Prometheus + loguru) ─────────────────────────────
-os.environ.setdefault("APP_VERSION", "3.7.44")
+os.environ.setdefault("APP_VERSION", "3.7.45")
 init_observability(app)
 log = get_logger("main")
 
@@ -137,6 +138,7 @@ async def add_charset_header(request, call_next):
 
 # ─── Include all routers ──────────────────────────────────────────────────────
 app.include_router(auth_router)
+app.include_router(operations_router)
 app.include_router(auth_2fa_router)
 app.include_router(metrics_router)
 app.include_router(access_router)
@@ -432,6 +434,7 @@ async def _run_migrations():
         ]),
         # users 2FA + lockout (S1: security)
         ("users.totp_and_lockout", [
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(64)",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT false",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_recovery_codes JSONB",
@@ -700,7 +703,7 @@ async def _run_migrations():
 async def root():
     return {
         "message": "ES TD NGO Platform API",
-        "version": os.getenv("APP_VERSION", "3.7.44"),
+        "version": os.getenv("APP_VERSION", "3.7.45"),
         "status": "running",
     }
 
@@ -737,7 +740,7 @@ async def ready_check(db: AsyncSession = Depends(get_db)):
         ok = False
         checks["db"] = {"ok": False, "error": str(e)[:200]}
 
-    checks["version"] = os.getenv("APP_VERSION", "3.7.44")
+    checks["version"] = os.getenv("APP_VERSION", "3.7.45")
     if not ok:
         return JSONResponse(status_code=503, content={"status": "not_ready", **checks})
     return {"status": "ready", **checks}

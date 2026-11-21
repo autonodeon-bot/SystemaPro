@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../models/vessel_geometry.dart';
+import '../models/vessel_editor_tools.dart';
 import '../models/vessel_annotations.dart';
 import '../models/vessel_checklist.dart';
 import 'vessel_elements_editor.dart';
@@ -95,6 +96,7 @@ class VesselDrawingLayout {
   final Map<String, Rect> parts = {};
   final Map<String, Offset> marks = {};
   final Map<String, (Offset, Offset)> weldLines = {};
+  final Map<String, (Offset, Offset, Offset, String)> dimensionLines = {};
   VesselDrawingLayout(this.model, this.size,
       {this.detail, this.exteriorB = false}) {
     if (detail != null) {
@@ -196,6 +198,41 @@ class VesselDrawingLayout {
       final r = ownerRect(e);
       if (r != null) marks[e['id']] = project(e, r);
     }
+    for (final annotation in model.dimensions) {
+      final owner = model.entity(annotation['owner_id']),
+          r = parts[annotation['owner_id']];
+      if (owner == null || r == null) continue;
+      Offset at(Map p) =>
+          owner['kind'] == 'shell' && model.data['orientation'] != 'horizontal'
+              ? Offset(r.left + (p['v'] as num) * r.width,
+                  r.top + (p['u'] as num) * r.height)
+              : Offset(r.left + (p['u'] as num) * r.width,
+                  r.top + (p['v'] as num) * r.height);
+      final a = at(annotation['a']), b = at(annotation['b']), delta = b - a;
+      final perpendicular = delta.distance == 0
+          ? const Offset(0, -1)
+          : Offset(-delta.dy, delta.dx) / delta.distance;
+      final offset =
+          perpendicular * (annotation['offset'] as num? ?? 20).toDouble();
+      final mm = VesselEditorTools.distance(
+          model,
+          owner,
+          math.Point((annotation['a']['u'] as num).toDouble(),
+              (annotation['a']['v'] as num).toDouble()),
+          math.Point((annotation['b']['u'] as num).toDouble(),
+              (annotation['b']['v'] as num).toDouble()));
+      final custom = '${annotation['label'] ?? ''}'.trim();
+      dimensionLines[annotation['id']] = (
+        a + offset,
+        b + offset,
+        (a + b) / 2 + offset,
+        custom.isNotEmpty
+            ? custom
+            : mm == null
+                ? 'Размер не задан'
+                : '${mm.toStringAsFixed(1)} мм'
+      );
+    }
   }
 
   Rect? ownerRect(VesselEntity element) {
@@ -287,6 +324,9 @@ class VesselDrawingLayout {
   }
 
   List<String> hit(Offset p) {
+    for (final entry in dimensionLines.entries) {
+      if ((entry.value.$3 - p).distance < 30) return [entry.key];
+    }
     final found = marks.entries
         .where((e) => (e.value - p).distance <= 24)
         .map((e) => e.key)
@@ -341,8 +381,12 @@ class VesselDrawingPainter extends CustomPainter {
   final String? selection;
   final String layer;
   final Set<String> hiddenLayers;
+  final Set<String> selectedIds;
   VesselDrawingPainter(this.layout,
-      {this.selection, this.layer = 'Все', this.hiddenLayers = const {}});
+      {this.selection,
+      this.layer = 'Все',
+      this.hiddenLayers = const {},
+      this.selectedIds = const {}});
   void text(Canvas c, String text, Offset p,
       {double size = 13, Color color = Colors.black, double maxWidth = 1100}) {
     final t = TextPainter(
@@ -620,7 +664,7 @@ class VesselDrawingPainter extends CustomPainter {
             }
           }
       }
-      if (selection == e['id']) {
+      if (selection == e['id'] || selectedIds.contains(e['id'])) {
         c.drawCircle(
             mark.value,
             16,
@@ -685,6 +729,25 @@ class VesselDrawingPainter extends CustomPainter {
         break;
       }
     }
+    if (!hiddenLayers.contains('Размеры'))
+      for (final entry in layout.dimensionLines.entries) {
+        final value = entry.value, delta = value.$2 - value.$1;
+        final tick = delta.distance == 0
+            ? const Offset(0, 5)
+            : Offset(-delta.dy, delta.dx) / delta.distance * 5;
+        final ink = Paint()
+          ..color = selection == entry.key ? Colors.blue : Colors.black
+          ..strokeWidth = 1;
+        c.drawLine(value.$1, value.$2, ink);
+        c.drawLine(value.$1 - tick, value.$1 + tick, ink);
+        c.drawLine(value.$2 - tick, value.$2 + tick, ink);
+        text(
+            c,
+            value.$4,
+            Offset(value.$3.dx.clamp(8, size.width - 160),
+                value.$3.dy.clamp(80, size.height - 100) - 16),
+            size: 11);
+      }
     final annotations = vesselDimensionLabels(layout, layer);
     for (var n = 0; n < annotations.length; n++) {
       final at = Offset(size.width * .64,

@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../models/vessel_geometry.dart';
 import '../models/vessel_editor_tools.dart';
+import '../models/vessel_assemblies.dart';
 import 'vessel_drawing.dart';
 
 class VesselEditorCanvas extends StatefulWidget {
@@ -12,6 +13,8 @@ class VesselEditorCanvas extends StatefulWidget {
   final int divisions;
   final Set<String> hiddenLayers;
   final String layer;
+  final Set<String> selectedIds;
+  final void Function(Map<String, dynamic>)? onDimension;
   final TransformationController transform;
   final void Function(Offset, VesselDrawingLayout) onTap;
   final void Function(String) onSelect;
@@ -32,7 +35,9 @@ class VesselEditorCanvas extends StatefulWidget {
       this.ruler = false,
       this.divisions = 20,
       this.layer = 'Все',
-      this.hiddenLayers = const {}});
+      this.hiddenLayers = const {},
+      this.selectedIds = const {},
+      this.onDimension});
   @override
   State<VesselEditorCanvas> createState() => VesselEditorCanvasState();
 }
@@ -158,7 +163,20 @@ class VesselEditorCanvasState extends State<VesselEditorCanvas> {
         return;
       }
       _preview ??= VesselGeometry.load(widget.geometry.data);
-      VesselEditorTools.move(_preview!, _dragId!, placement);
+      try {
+        VesselAssemblies.moveGroup(
+            _preview!,
+            widget.selectedIds.contains(_dragId)
+                ? widget.selectedIds
+                : {_dragId!},
+            _dragId!,
+            placement);
+      } catch (_) {
+        _placement = null;
+        _preview = null;
+        _readout = 'Вся группа должна оставаться внутри своих деталей';
+        return;
+      }
       _readout = placement['mode'] == 'physical' ||
               placement['theta_deg'] != null
           ? '${placement['z_local_mm'] != null ? 'z = ${(placement['z_local_mm'] as num).toStringAsFixed(1)} мм · ' : ''}φ = ${(placement['theta_deg'] as num).toStringAsFixed(1)}°'
@@ -210,7 +228,8 @@ class VesselEditorCanvasState extends State<VesselEditorCanvas> {
     final owners = layout.parts.entries.where((e) => e.value.contains(p));
     if (owners.isEmpty) return;
     final part = owners.first;
-    if(widget.geometry.entity(part.key)?['kind']!='shell' && (p-part.value.center).distance>part.value.width/2) return;
+    if (widget.geometry.entity(part.key)?['kind'] != 'shell' &&
+        (p - part.value.center).distance > part.value.width / 2) return;
     setState(() {
       if (_rulerA == null || _rulerB != null || _rulerPart != part.key) {
         _rulerPart = part.key;
@@ -230,6 +249,17 @@ class VesselEditorCanvasState extends State<VesselEditorCanvas> {
 
         final mm = VesselEditorTools.distance(widget.geometry,
             widget.geometry.entity(part.key)!, unit(_rulerA!), unit(p));
+        if (widget.onDimension != null) {
+          final a = unit(_rulerA!), b = unit(p);
+          WidgetsBinding.instance
+              .addPostFrameCallback((_) => widget.onDimension?.call({
+                    'owner_id': part.key,
+                    'a': {'u': a.x, 'v': a.y},
+                    'b': {'u': b.x, 'v': b.y},
+                    'offset': 20.0,
+                    'label': ''
+                  }));
+        }
         _readout = mm == null
             ? 'Задайте размеры детали для измерения в мм'
             : '${widget.geometry.entity(part.key)?['kind'] == 'shell' ? 'По развёртке' : 'По проекции'}: ${mm.toStringAsFixed(1)} мм';
@@ -275,7 +305,8 @@ class VesselEditorCanvasState extends State<VesselEditorCanvas> {
                                   painter: VesselDrawingPainter(layout,
                                       selection: widget.selection,
                                       layer: widget.layer,
-                                      hiddenLayers: widget.hiddenLayers),
+                                      hiddenLayers: widget.hiddenLayers,
+                                      selectedIds: widget.selectedIds),
                                   foregroundPainter: _EditorOverlay(layout,
                                       grid: widget.grid,
                                       divisions: widget.divisions,

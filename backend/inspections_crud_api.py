@@ -1,5 +1,6 @@
 """CRUD operations for Inspections (чек-листы/обследования)."""
 
+from retention import INSPECTION_RETENTION_DAYS, deletion_deadline, eligible_for_purge
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, or_, func, nulls_last
@@ -779,7 +780,7 @@ async def delete_inspection(
 ):
     """
     П.5.1 — Мягкое удаление обследования (soft-delete).
-    Запись помечается как удалённая (is_deleted=True) и хранится 60 дней.
+    Запись помечается как удалённая (is_deleted=True) и хранится 30 дней.
     Параметр force=true (только admin) — немедленное физическое удаление.
     """
     from datetime import datetime, timezone as tz
@@ -809,20 +810,16 @@ async def delete_inspection(
             raise HTTPException(status_code=403, detail="Доступ запрещён")
 
         if force and current_user.role == "admin":
+            if not eligible_for_purge(inspection):
+                raise HTTPException(status_code=409, detail="Окончательное удаление доступно через 30 дней после перемещения в корзину")
             # Физическое удаление (только admin, принудительно)
             rep_result = await db.execute(select(Report).where(Report.inspection_id == inspection.id))
             related_reports = rep_result.scalars().all()
             if inspection.status in {'SIGNED', 'APPROVED'} or any(report.is_signed for report in related_reports):
                 raise HTTPException(status_code=409, detail='Подписанные обследования и отчеты нельзя удалять окончательно')
+            file_paths=[]
             for report in related_reports:
-                for p in [report.file_path, getattr(report, "word_file_path", None)]:
-                    if p:
-                        try:
-                            fp = Path(p)
-                            if fp.exists():
-                                fp.unlink()
-                        except Exception:
-                            pass
+                file_paths.extend(p for p in [report.file_path,getattr(report,'word_file_path',None)] if p)
                 await db.delete(report)
             await db.flush()
 
@@ -834,20 +831,27 @@ async def delete_inspection(
             except Exception:
                 pass
 
+            from models import InspectionEquipment
+            from sqlalchemy import delete
+            await db.execute(delete(InspectionEquipment).where(InspectionEquipment.inspection_id==inspection.id))
             await db.delete(inspection)
             await db.commit()
+            for path in file_paths:
+                try:Path(path).unlink(missing_ok=True)
+                except OSError:pass
             return {"status": "permanently_deleted", "id": inspection_id}
         else:
             # Мягкое удаление — пометить, не трогать данные
+            if not inspection.is_deleted or not inspection.deleted_at:
+                inspection.deleted_at = datetime.now(tz.utc)
+                inspection.deleted_by = current_user.id
             inspection.is_deleted = True
-            inspection.deleted_at = datetime.now(tz.utc)
-            inspection.deleted_by = current_user.id
             await db.commit()
             return {
                 "status": "soft_deleted",
                 "id": inspection_id,
                 "deleted_at": inspection.deleted_at.isoformat(),
-                "restore_within_days": 60,
+                "restore_within_days": INSPECTION_RETENTION_DAYS,
             }
     except ValueError:
         raise HTTPException(status_code=400, detail="Неверный формат inspection_id")
@@ -865,7 +869,7 @@ async def restore_inspection(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    П.5.1 — Восстановление мягко удалённого обследования (в течение 60 дней).
+    П.5.1 — Восстановление мягко удалённого обследования (в течение 30 дней).
     """
     try:
         insp_uuid = uuid_lib.UUID(inspection_id)
@@ -905,7 +909,7 @@ async def restore_inspection(
 
 @router.delete("/api/inspections-trash/purge")
 async def purge_deleted_inspections(
-    older_than_days: int = 60,
+    older_than_days: int = INSPECTION_RETENTION_DAYS,
     username: str = Depends(verify_token),
     db: AsyncSession = Depends(get_db),
 ):
@@ -920,6 +924,8 @@ async def purge_deleted_inspections(
     if not current_user or current_user.role != "admin":
         raise HTTPException(status_code=403, detail="Только для администратора")
 
+    if older_than_days < INSPECTION_RETENTION_DAYS:
+        raise HTTPException(400, "Нельзя уменьшить обязательный срок хранения 30 дней")
     cutoff = datetime.now(tz.utc) - timedelta(days=older_than_days)
     result = await db.execute(
         select(Inspection).where(
@@ -930,38 +936,24 @@ async def purge_deleted_inspections(
     to_purge = result.scalars().all()
 
     deleted_count = 0
+    file_paths=[]
+    from models import InspectionEquipment
+    from sqlalchemy import delete
     for inspection in to_purge:
-        if inspection.status in {'SIGNED', 'APPROVED'}:
-            continue
-        # Удаляем связанные отчёты
-        rep_result = await db.execute(select(Report).where(Report.inspection_id == inspection.id))
-        related_reports = rep_result.scalars().all()
-        if any(report.is_signed for report in related_reports):
-            continue
+        if inspection.status in {'SIGNED', 'APPROVED'}:continue
+        related_reports=(await db.execute(select(Report).where(Report.inspection_id==inspection.id))).scalars().all()
+        if any(report.is_signed for report in related_reports):continue
         for report in related_reports:
-            for p in [report.file_path, getattr(report, "word_file_path", None)]:
-                if p:
-                    try:
-                        fp = Path(p)
-                        if fp.exists():
-                            fp.unlink()
-                    except Exception:
-                        pass
+            file_paths.extend(p for p in [report.file_path,getattr(report,'word_file_path',None)] if p)
             await db.delete(report)
+        for method in (await db.execute(select(NDTMethod).where(NDTMethod.inspection_id==inspection.id))).scalars().all():await db.delete(method)
+        await db.execute(delete(InspectionEquipment).where(InspectionEquipment.inspection_id==inspection.id))
         await db.flush()
-
-        try:
-            ndt_result = await db.execute(select(NDTMethod).where(NDTMethod.inspection_id == inspection.id))
-            for m in ndt_result.scalars().all():
-                await db.delete(m)
-            await db.flush()
-        except Exception:
-            pass
-
-        await db.delete(inspection)
-        deleted_count += 1
-
+        await db.delete(inspection);deleted_count+=1
     await db.commit()
+    for path in file_paths:
+        try:Path(path).unlink(missing_ok=True)
+        except OSError:pass
     return {"status": "purged", "deleted_count": deleted_count, "older_than_days": older_than_days}
 
 
@@ -993,8 +985,8 @@ async def list_deleted_inspections(
     for ins in items:
         days_left = None
         if ins.deleted_at:
-            delta = (ins.deleted_at.replace(tzinfo=tz.utc) + __import__('datetime').timedelta(days=60)) - now
-            days_left = max(0, delta.days)
+            delta = deletion_deadline(ins.deleted_at) - now
+            days_left = max(0, __import__('math').ceil(delta.total_seconds()/86400))
         rows.append({
             "id": str(ins.id),
             "equipment_id": str(ins.equipment_id) if ins.equipment_id else None,
@@ -1051,37 +1043,11 @@ async def cleanup_inspections(
         deleted = 0
         reports_deleted = 0
         for inspection in inspections:
-            if inspection.status in {'SIGNED', 'APPROVED'}:
+            if inspection.is_deleted:
                 continue
-            # связанные отчеты (сначала отчёты, иначе FK violation)
-            rep_result = await db.execute(select(Report).where(Report.inspection_id == inspection.id))
-            related_reports = rep_result.scalars().all()
-            if any(report.is_signed for report in related_reports):
-                continue
-            for report in related_reports:
-                for p in [report.file_path, getattr(report, "word_file_path", None)]:
-                    if p:
-                        try:
-                            fp = Path(p)
-                            if fp.exists():
-                                fp.unlink()
-                        except Exception:
-                            pass
-                await db.delete(report)
-                reports_deleted += 1
-            if related_reports:
-                await db.flush()
-
-            # методы НК
-            try:
-                ndt_result = await db.execute(select(NDTMethod).where(NDTMethod.inspection_id == inspection.id))
-                for m in ndt_result.scalars().all():
-                    await db.delete(m)
-                await db.flush()
-            except Exception:
-                pass
-
-            await db.delete(inspection)
+            inspection.is_deleted = True
+            inspection.deleted_at = datetime.now(__import__('datetime').timezone.utc)
+            inspection.deleted_by = current_user.id
             deleted += 1
 
         await db.commit()
@@ -1094,7 +1060,7 @@ async def cleanup_inspections(
 
 
 @router.get("/api/inspections/{inspection_id}/preview")
-async def get_inspection_preview(inspection_id: str, db: AsyncSession = Depends(get_db)):
+async def get_inspection_preview(inspection_id: str, username: str = Depends(verify_token), db: AsyncSession = Depends(get_db)):
     """Получить данные инспекции для предпросмотра перед генерацией отчета"""
     try:
         inspection_uuid = uuid_lib.UUID(inspection_id)
@@ -1107,6 +1073,8 @@ async def get_inspection_preview(inspection_id: str, db: AsyncSession = Depends(
         if not inspection:
             raise HTTPException(status_code=404, detail="Inspection not found")
         
+        from equipment_crud_api import _authorize_equipment_write
+        await _authorize_equipment_write(db, username, inspection.equipment_id)
         # Получаем данные оборудования
         eq_result = await db.execute(
             select(Equipment).where(Equipment.id == inspection.equipment_id)
@@ -1476,3 +1444,6 @@ async def bulk_archive_inspections(
     except Exception as e:
         await db.rollback()
         raise HTTPException(status_code=500, detail=f"Failed to archive inspections: {str(e)}")
+
+# Static maintenance paths must precede /{inspection_id}.
+router.routes.sort(key=lambda route: "{" in route.path)

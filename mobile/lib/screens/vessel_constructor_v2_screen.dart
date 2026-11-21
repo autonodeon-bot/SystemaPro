@@ -12,6 +12,9 @@ import 'package:printing/printing.dart';
 import 'package:file_picker/file_picker.dart';
 import '../models/vessel_geometry.dart';
 import '../models/vessel_editor_tools.dart';
+import '../models/vessel_assemblies.dart';
+import '../services/vessel_editor_assets.dart';
+import '../services/vessel_remote_assets.dart';
 import '../models/vessel_merge.dart';
 import '../services/vessel_constructor_store.dart';
 import '../services/vessel_svg_export.dart';
@@ -109,6 +112,11 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
   final search = ValueNotifier<String>('');
   final searchInput = TextEditingController();
   bool grid = false, snap = false, snapWelds = false, ruler = false;
+  bool multiple = false, dimensionMode = false;
+  Set<String> get selectionIds =>
+      store.selection != null && !store.selectionIds.contains(store.selection)
+          ? {store.selection!}
+          : store.selectionIds;
   int gridDivisions = 20;
   final hiddenLayers = <String>{};
   Map<String, dynamic>? copiedProperties, copiedPlacement;
@@ -270,12 +278,40 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
   }
 
   Future<void> moveObject(String id, Map<String, dynamic> placement) async {
-    final e = g.entity(id);
-    if (e == null ||
-        e['locked'] == true ||
-        !await allowPhysicalMove(e) ||
-        !mounted) return;
-    edit((m) => VesselEditorTools.move(m, id, placement));
+    final ids = selectionIds.contains(id)
+        ? VesselAssemblies.roots(g, selectionIds)
+        : [id];
+    if (!await allowGroupMove(ids) || !mounted) return;
+    edit((m) => VesselAssemblies.moveGroup(m, ids, id, placement));
+  }
+
+  Future<bool> allowGroupMove(List<String> ids) async {
+    if (ids.any((id) => g.entity(id)?['locked'] == true)) {
+      message('В группе есть заблокированный объект');
+      return false;
+    }
+    final affected = g.points
+        .where((p) => ids.contains(p['id']) || ids.contains(p['owner_id']))
+        .map((p) => p['id'] as String)
+        .where(widget.measuredPointIds.contains)
+        .toList();
+    if (affected.isEmpty) return true;
+    final reason = await fields(
+        'У точки уже есть результат', {'Причина перемещения': ''},
+        hint:
+            'Результаты сохранят прежние ID. Причина будет записана для каждой затронутой точки.');
+    if (reason == null || reason.values.first.isEmpty) return false;
+    edit((m) {
+      for (final id in affected) {
+        (m.data.putIfAbsent('revision_history', () => []) as List).add({
+          'entity_id': id,
+          'reason': reason.values.first,
+          'old_placement': VesselGeometry.copy(m.entity(id)!['placement']),
+          'revision': m.data['revision']
+        });
+      }
+    });
+    return true;
   }
 
   Future<void> placementAction(
@@ -285,14 +321,189 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
       message('Выберите незаблокированный элемент, точку или продольный шов');
       return;
     }
-    if (!await allowPhysicalMove(e) || !mounted) return;
-    edit((m) => action(m, id));
+    final ids = VesselAssemblies.roots(g, selectionIds);
+    if (!await allowGroupMove(ids) || !mounted) return;
+    edit((m) {
+      for (final target in ids) {
+        action(m, target);
+      }
+    });
   }
 
   void duplicateSelection() {
-    final id = store.selection;
-    if (id != null)
-      edit((m) => store.selection = VesselEditorTools.duplicate(m, id));
+    final ids = VesselAssemblies.roots(g, selectionIds)
+        .where((id) => g.elements.any((e) => e['id'] == id))
+        .toList();
+    if (ids.isEmpty) return;
+    edit((m) {
+      final copies =
+          ids.map((id) => VesselEditorTools.duplicate(m, id)).toSet();
+      store.selectionIds = copies;
+      store.selection = copies.first;
+    });
+  }
+
+  Future<void> groupSelection() async {
+    final ids = VesselAssemblies.roots(g, selectionIds);
+    if (ids.length < 2) {
+      message('Выделите хотя бы два элемента');
+      return;
+    }
+    final name = await fields('Группа объектов', {'Название': 'Узел'});
+    if (name == null) return;
+    final group = VesselGeometry.id();
+    edit((m) {
+      for (final id in ids) {
+        m.entity(id)!['group_id'] = group;
+        m.entity(id)!['group_name'] = name.values.first;
+      }
+    });
+  }
+
+  Future<void> saveNode() async {
+    final name = await fields('Сохранить узел', {'Название узла': ''},
+        hint: 'Новые экземпляры получат новые ID и пустые плановые точки.');
+    if (name == null || name.values.first.isEmpty) return;
+    try {
+      final data = VesselAssemblies.capture(g, selectionIds, name.values.first),
+          id = VesselGeometry.id();
+      await VesselEditorAssets.save(id, 'template',
+          await VesselRemoteAssets.owner(), name.values.first, data);
+      message('Узел сохранён на устройстве');
+      VesselRemoteAssets.library();
+    } catch (error) {
+      message('$error');
+    }
+  }
+
+  Future<void> nodeLibrary() async {
+    message('Открываю библиотеку узлов…');
+    final rows = await VesselRemoteAssets.library();
+    if (!mounted) return;
+    final choice = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (c) => SimpleDialog(title: const Text('Мои узлы'), children: [
+              if (rows.isEmpty)
+                const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Text(
+                        'Выделите элементы и сохраните первый узел через инструменты.')),
+              for (final row in rows)
+                SimpleDialogOption(
+                    onPressed: () => Navigator.pop(c, row),
+                    child: Text('${row['name']}'))
+            ]));
+    if (choice == null) return;
+    var owner = g.entity(store.selection);
+    if (!g.parts.contains(owner))
+      owner = g.entity(owner?['parent_id'] ?? owner?['owner_id']);
+    owner ??= g.shells.first;
+    edit((m) {
+      final ids = VesselAssemblies.insert(
+          m, Map<String, dynamic>.from(choice['data']), owner!['id']);
+      store.selectionIds = ids.toSet();
+      store.selection = ids.first;
+    });
+  }
+
+  Future<void> history() async {
+    await store.flush();
+    final local = await VesselEditorAssets.list('revision', widget.draftKey);
+    message('Открываю историю версий…');
+    var remote = <Map<String, dynamic>>[];
+    try {
+      remote = ((await VesselRemoteAssets.request(
+              'models/${g.data['model_id']}/history'))['items'] as List)
+          .map((r) => Map<String, dynamic>.from(r))
+          .toList();
+    } catch (_) {}
+    if (!mounted) return;
+    final choice = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (c) =>
+            SimpleDialog(title: const Text('История версий'), children: [
+              for (final row in [
+                ...local.map((r) => {...r, 'source': 'device'}),
+                ...remote.map((r) => {...r, 'source': 'server'})
+              ])
+                SimpleDialogOption(
+                    onPressed: () => Navigator.pop(c, row),
+                    child: Text(
+                        '${row['name']} · ${row['source'] == 'device' ? 'устройство' : 'сервер'}\n${row['created_at']}'))
+            ]));
+    if (choice == null) return;
+    try {
+      final snapshot = choice['source'] == 'device'
+          ? Map<String, dynamic>.from(choice['data'])
+          : Map<String, dynamic>.from((await VesselRemoteAssets.request(
+                  'models/${g.data['model_id']}/history/${choice['id']}'))[
+              'geometry']);
+      final reason = await fields(
+          'Вернуть выбранную версию', {'Причина восстановления': ''},
+          hint:
+              'Текущая схема сохранена в истории. Запись в обследование произойдёт после «Применить».');
+      if (reason == null) return;
+      final next = VesselAssemblies.restore(
+          g, snapshot, widget.measuredPointIds, reason.values.first,
+          measuredZones: widget.measuredZoneIds);
+      edit((m) => store.geometry = next);
+      setState(() {
+        store.selection = g.shells.first['id'];
+        store.selectionIds = {store.selection!};
+        detail = null;
+      });
+    } catch (error) {
+      message('$error');
+    }
+  }
+
+  Future<void> dimension(Map<String, dynamic> value) async {
+    final existing = value['id'] != null;
+    final text =
+        await fields(existing ? 'Редактировать размер' : 'Размерная линия', {
+      'Подпись': '${value['label'] ?? ''}',
+      'Отступ подписи': '${value['offset'] ?? 20}',
+      'Начало вдоль, %': '${(value['a']['u'] as num) * 100}',
+      'Начало поперёк, %': '${(value['a']['v'] as num) * 100}',
+      'Конец вдоль, %': '${(value['b']['u'] as num) * 100}',
+      'Конец поперёк, %': '${(value['b']['v'] as num) * 100}',
+    });
+    if (text == null) return;
+    try {
+      final values = text.values.toList();
+      final u = number(values[2])! / 100,
+          v = number(values[3])! / 100,
+          x = number(values[4])! / 100,
+          y = number(values[5])! / 100;
+      if ([u, v, x, y].any((n) => n < 0 || n > 1))
+        throw const FormatException('Координаты должны быть внутри 0–100%');
+      edit((m) {
+        final record = {
+          ...value,
+          'id': value['id'] ?? VesselGeometry.id(),
+          'kind': 'dimension',
+          'designation':
+              value['designation'] ?? 'Размер ${m.dimensions.length + 1}',
+          'label': values[0],
+          'offset': number(values[1]) ?? 20,
+          'a': {'u': u, 'v': v},
+          'b': {'u': x, 'v': y}
+        };
+        if (existing) {
+          m.entity(value['id'])!.addAll(record);
+        } else {
+          (m.data.putIfAbsent('dimension_annotations', () => []) as List)
+              .add(record);
+          store.selection = record['id'];
+        }
+      });
+      setState(() {
+        dimensionMode = false;
+        ruler = false;
+      });
+    } catch (error) {
+      message('$error');
+    }
   }
 
   void keyboardShift(double dx, double dy) {
@@ -380,6 +591,40 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                                     style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 18)),
+                                SwitchListTile(
+                                    title: Text(
+                                        'Множественный выбор · ${selectionIds.length}'),
+                                    value: multiple,
+                                    onChanged: (v) => view(() => multiple = v)),
+                                Wrap(spacing: 8, children: [
+                                  button('Создать группу', groupSelection),
+                                  button(
+                                      'Разгруппировать',
+                                      () => edit((m) {
+                                            for (final id in selectionIds) {
+                                              m.entity(id)?.remove('group_id');
+                                              m
+                                                  .entity(id)
+                                                  ?.remove('group_name');
+                                            }
+                                          })),
+                                  button('Сохранить узел', saveNode),
+                                  button('Мои узлы', () {
+                                    close();
+                                    nodeLibrary();
+                                  }),
+                                  button('История версий', () {
+                                    close();
+                                    history();
+                                  }),
+                                  button('Размерная линия', () {
+                                    view(() {
+                                      dimensionMode = true;
+                                      ruler = true;
+                                    });
+                                    close();
+                                  }),
+                                ]),
                                 SwitchListTile(
                                     title: const Text('Сетка'),
                                     value: grid,
@@ -1443,6 +1688,16 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
           ]),
           if ('${e['editor_note'] ?? ''}'.isNotEmpty)
             Text('${e['editor_note']}'),
+          if (g.dimensions.contains(e)) ...[
+            TextButton(
+                onPressed: () => dimension(e),
+                child: const Text('Редактировать размер')),
+            TextButton(
+                onPressed: () => edit((m) =>
+                    (m.data['dimension_annotations'] as List)
+                        .removeWhere((d) => d['id'] == e['id'])),
+                child: const Text('Удалить размерную линию')),
+          ],
           if (g.welds.contains(e)) ...[
             Text(e['kind'] == 'longitudinal'
                 ? 'Угол: ${e['geometry']['theta_deg']}°'
@@ -1808,7 +2063,8 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                 ...g.parts,
                 ...g.elements,
                 ...g.welds,
-                ...g.points
+                ...g.points,
+                ...g.dimensions
               ].where((e) =>
                   e['archived'] != true &&
                   '${e['designation']} ${vesselElementNames[e['kind']] ?? e['kind']} ${e['nominal_dn_mm']} ${e['body_number'] ?? e['local_number']}'
@@ -1816,7 +2072,13 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                       .contains(search.value.trim().toLowerCase())))
                 ListTile(
                     dense: true,
-                    selected: store.selection == e['id'],
+                    selected: selectionIds.contains(e['id']),
+                    trailing: multiple
+                        ? Checkbox(
+                            value: selectionIds.contains(e['id']),
+                            onChanged: (_) =>
+                                selectObject(e['id'], toggle: true))
+                        : null,
                     leading: Icon(e['locked'] == true
                         ? Icons.lock
                         : g.welds.contains(e)
@@ -1829,7 +2091,7 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                     subtitle: Text(
                         '${vesselElementNames[e['kind']] ?? (e['kind'] == 'longitudinal' ? 'Продольный шов' : e['kind'] == 'shell' ? 'Обечайка' : e['kind'] == 'head' ? 'Днище' : e['kind'] ?? 'УЗТ')} · ${g.entity(e['parent_id'] ?? e['owner_id'])?['designation'] ?? ''}'),
                     onTap: () {
-                      select(e['id']);
+                      selectObject(e['id'], toggle: multiple);
                       closePanel?.call();
                     }),
               ListTile(
@@ -1840,8 +2102,26 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
             ])),
           ]));
   void select(String id) {
+    selectObject(id);
+  }
+
+  void selectObject(String id, {bool toggle = false}) {
     setState(() {
-      store.selection = id;
+      var ids = selectionIds.toSet();
+      if (toggle) {
+        ids.contains(id) ? ids.remove(id) : ids.add(id);
+      } else if (!ids.contains(id)) {
+        final group = g.entity(id)?['group_id'];
+        ids = group == null
+            ? {id}
+            : {
+                for (final e in [...g.elements, ...g.points, ...g.welds])
+                  if (e['group_id'] == group && e['archived'] != true)
+                    e['id'] as String
+              };
+      }
+      store.selectionIds = ids;
+      store.selection = ids.contains(id) ? id : ids.firstOrNull;
       move = moveLabel = false;
     });
     store.changed();
@@ -1892,7 +2172,7 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                       onTap: () => Navigator.pop(c, h))
               ])));
     }
-    if (id != null) select(id);
+    if (id != null) selectObject(id, toggle: multiple);
   }
 
   Future<List<int>> png(
@@ -2264,6 +2544,9 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                                           key: canvasKey,
                                           geometry: g,
                                           selection: store.selection,
+                                          selectedIds: selectionIds,
+                                          onDimension:
+                                              dimensionMode ? dimension : null,
                                           detail: detail,
                                           exteriorB: exteriorB,
                                           layer: layer,

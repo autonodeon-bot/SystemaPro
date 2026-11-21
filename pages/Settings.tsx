@@ -1,9 +1,14 @@
+import TwoFactorSecurity from '../components/TwoFactorSecurity';
 import { useTheme } from '../contexts/ThemeContext';
 import { APP_VERSION, MOBILE_APK_URL } from '../constants';
+import SessionSecurity from '../components/SessionSecurity';
+import OperationsStatus from '../components/OperationsStatus';
 
 export default function Settings() {
   const { theme, setTheme } = useTheme();
   return <section className="space-y-6 max-w-3xl">
+    <SessionSecurity /><TwoFactorSecurity />
+    <OperationsStatus />
     <div><h1 className="text-2xl font-semibold text-app-text">Настройки</h1><p className="text-app-text3 mt-2">Внешний вид и сведения о системе.</p></div>
     <fieldset className="sp-surface p-5 space-y-4">
       <legend className="font-semibold px-2">Оформление</legend>

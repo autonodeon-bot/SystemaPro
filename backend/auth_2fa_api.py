@@ -215,7 +215,7 @@ async def verify_2fa(
     log.info("MFA login success: user_id={}", str(user.id))
 
     token = create_access_token(
-        data={"sub": user.username, "role": user.role, "amr": ["pwd", "totp"]},
+        data={"sub": user.username, "role": user.role, "amr": ["pwd", "totp"], "sv": int(user.session_version or 0)},
         expires_delta=timedelta(minutes=60 * 24),
     )
     return {"access_token": token, "token_type": "bearer", "role": user.role}

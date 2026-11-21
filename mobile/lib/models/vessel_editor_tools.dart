@@ -152,7 +152,9 @@ class VesselEditorTools {
       'measurements',
       'results',
       'result',
-      'revision_history'
+      'revision_history',
+      'group_id',
+      'group_name'
     ]) {
       copy.remove(key);
     }

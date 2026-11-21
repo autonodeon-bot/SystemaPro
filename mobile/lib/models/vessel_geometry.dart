@@ -9,18 +9,34 @@ class VesselGeometry {
   final VesselEntity data;
   Map<String, VesselEntity>? _index;
   int _indexedCount = -1;
-  VesselGeometry(this.data) { orientHeadNames(); }
+  VesselGeometry(this.data) {
+    orientHeadNames();
+  }
   void orientHeadNames() {
-    const defaults={'левое днище','правое днище','верхнее днище','нижнее днище','днище a','днище b','днище а','днище в'};
+    const defaults = {
+      'левое днище',
+      'правое днище',
+      'верхнее днище',
+      'нижнее днище',
+      'днище a',
+      'днище b',
+      'днище а',
+      'днище в'
+    };
     for (final p in (data['parts'] as List? ?? [])) {
-      if(p['kind']=='head' && defaults.contains('${p['designation']}'.trim().toLowerCase())) {
-        p['designation']=data['orientation']=='vertical' ? (p['side']=='A'?'Верхнее днище':'Нижнее днище') : (p['side']=='A'?'Левое днище':'Правое днище');
+      if (p['kind'] == 'head' &&
+          defaults.contains('${p['designation']}'.trim().toLowerCase())) {
+        p['designation'] = data['orientation'] == 'vertical'
+            ? (p['side'] == 'A' ? 'Верхнее днище' : 'Нижнее днище')
+            : (p['side'] == 'A' ? 'Левое днище' : 'Правое днище');
       }
     }
   }
+
   static String id() => const Uuid().v4();
   static VesselEntity copy(Map value) =>
       Map<String, dynamic>.from(jsonDecode(jsonEncode(value)) as Map);
+
   /// A reusable example is a new document, never a shared inspection identity.
   factory VesselGeometry.fromExample(Map<String, dynamic> raw) {
     final ids = <String, String>{};
@@ -28,16 +44,24 @@ class VesselGeometry {
       if (v is Map) {
         if (v['id'] is String) ids[v['id']] = id();
         v.values.forEach(collect);
-      } else if (v is List) { v.forEach(collect); }
+      } else if (v is List) {
+        v.forEach(collect);
+      }
     }
+
     collect(raw);
     dynamic remap(dynamic v) {
-      if (v is Map) return <String, dynamic>{for (final e in v.entries) ids[e.key] ?? e.key: remap(e.value)};
+      if (v is Map)
+        return <String, dynamic>{
+          for (final e in v.entries) ids[e.key] ?? e.key: remap(e.value)
+        };
       if (v is List) return v.map(remap).toList();
       return v is String ? ids[v] ?? v : v;
     }
+
     final next = remap(raw) as Map<String, dynamic>;
-    next['model_id'] = id(); next['revision'] = 0;
+    next['model_id'] = id();
+    next['revision'] = 0;
     return VesselGeometry.load(next);
   }
   List<VesselEntity> list(String key) =>
@@ -49,18 +73,28 @@ class VesselGeometry {
   List<VesselEntity> get welds => list('welds');
   List<VesselEntity> get points => list('control_points');
   List<VesselEntity> get zones => list('control_zones');
+  List<VesselEntity> get dimensions =>
+      (data['dimension_annotations'] as List? ?? []).cast<VesselEntity>();
   VesselEntity? entity(String? id) {
     final count = (data['parts'] as List).length +
         (data['elements'] as List).length +
         (data['welds'] as List).length +
         (data['control_points'] as List).length +
         (data['control_zones'] as List).length;
-    if (_index == null || _indexedCount != count) {
+    final totalCount = count + dimensions.length;
+    if (_index == null || _indexedCount != totalCount) {
       _index = {
-        for (final e in [...parts, ...elements, ...welds, ...points, ...zones])
+        for (final e in [
+          ...parts,
+          ...elements,
+          ...welds,
+          ...points,
+          ...zones,
+          ...dimensions
+        ])
           e['id'] as String: e
       };
-      _indexedCount = count;
+      _indexedCount = totalCount;
     }
     return _index![id];
   }
@@ -73,7 +107,7 @@ class VesselGeometry {
       'units': 'mm',
       'equipment_kind': 'vessel',
       'orientation': orientation,
-      'print_settings': {'paper':'auto'},
+      'print_settings': {'paper': 'auto'},
       'coordinate_frame': {
         'axis': 'A_to_B',
         'view_from': 'A',
@@ -317,48 +351,123 @@ class VesselGeometry {
     return e;
   }
 
-  static int? recommendedNozzlePoints(num? dn) => dn == null || dn <= 0 ? null : dn < 150 ? 2 : 4;
+  static int? recommendedNozzlePoints(num? dn) => dn == null || dn <= 0
+      ? null
+      : dn < 150
+          ? 2
+          : 4;
 
   String applyLibrary(String preset, String ownerId) {
-    final owner=entity(ownerId)!;
-    if (preset.startsWith('nozzle_') || preset=='support') {
-      final e=addElement(ownerId,preset=='support'?'support':'nozzle');
-      e['library_preset']=preset;
-      if (preset!='support' && preset!='nozzle_none') {
-        final small=preset.contains('small');e['nominal_dn_mm']=small?100:150;
-        setPointTemplate(e['id'],small?2:4);
-        final w={'id':id(),'kind':'attachment','designation':'Шов ${e['designation']}','connected_part_ids':[ownerId],'geometry':{'element_id':e['id']}};
+    final owner = entity(ownerId)!;
+    if (preset.startsWith('nozzle_') || preset == 'support') {
+      final e = addElement(ownerId, preset == 'support' ? 'support' : 'nozzle');
+      e['library_preset'] = preset;
+      if (preset != 'support' && preset != 'nozzle_none') {
+        final small = preset.contains('small');
+        e['nominal_dn_mm'] = small ? 100 : 150;
+        setPointTemplate(e['id'], small ? 2 : 4);
+        final w = {
+          'id': id(),
+          'kind': 'attachment',
+          'designation': 'Шов ${e['designation']}',
+          'connected_part_ids': [ownerId],
+          'geometry': {'element_id': e['id']}
+        };
         (data['welds'] as List).add(w);
-        (data['control_zones'] as List).add({'id':id(),'kind':'weld_zone','designation':'${zones.length+1} уч.','weld_id':w['id'],'planned_methods':[if(preset.endsWith('combined')) 'УЗК','ПВК'],'coverage':{'kind':'whole'}});
+        (data['control_zones'] as List).add({
+          'id': id(),
+          'kind': 'weld_zone',
+          'designation': '${zones.length + 1} уч.',
+          'weld_id': w['id'],
+          'planned_methods': [if (preset.endsWith('combined')) 'УЗК', 'ПВК'],
+          'coverage': {'kind': 'whole'}
+        });
       }
       return e['id'];
     }
-    if (preset=='cover') {
-      final man=owner['kind']=='manway'?owner:addElement(ownerId,'manway');
-      final cover=addCover(man['id']);setPointTemplate(cover['id'],6);
-      if(!elements.any((e)=>e['parent_id']==cover['id'])) {for(var i=0;i<2;i++){final n=applyLibrary(i==0?'nozzle_large':'nozzle_large_combined',cover['id']);entity(n)!['placement']={'mode':'schematic','u':.5,'v':i==0 ? .3 : .7};}}
+    if (preset == 'cover') {
+      final man =
+          owner['kind'] == 'manway' ? owner : addElement(ownerId, 'manway');
+      final cover = addCover(man['id']);
+      setPointTemplate(cover['id'], 6);
+      if (!elements.any((e) => e['parent_id'] == cover['id'])) {
+        for (var i = 0; i < 2; i++) {
+          final n = applyLibrary(
+              i == 0 ? 'nozzle_large' : 'nozzle_large_combined', cover['id']);
+          entity(n)!['placement'] = {
+            'mode': 'schematic',
+            'u': .5,
+            'v': i == 0 ? .3 : .7
+          };
+        }
+      }
       return cover['id'];
     }
-    if(preset=='point') {
-      final n=points.where((p)=>p['owner_id']==ownerId).length+1;
-      final point={'id':id(),'owner_id':ownerId,'local_number':n,'method':'УЗТ','status':'planned','placement':{'mode':'schematic','u':.5,'v':.5}};
-      (data['control_points'] as List).add(point);renumber();return point['id'] as String;
+    if (preset == 'point') {
+      final n = points.where((p) => p['owner_id'] == ownerId).length + 1;
+      final point = {
+        'id': id(),
+        'owner_id': ownerId,
+        'local_number': n,
+        'method': 'УЗТ',
+        'status': 'planned',
+        'placement': {'mode': 'schematic', 'u': .5, 'v': .5}
+      };
+      (data['control_points'] as List).add(point);
+      renumber();
+      return point['id'] as String;
     }
-    if(preset=='longitudinal') {
-      if(owner['kind']=='shell'){addLongWeld(ownerId,0);return welds.last['id'];}
-      final w={'id':id(),'kind':'head_joint','designation':'П${welds.where((w)=>w['kind']!='circumferential').length+1}','connected_part_ids':[ownerId],'geometry':{'offset_mm':0}};
-      (data['welds'] as List).add(w);return w['id'] as String;
+    if (preset == 'longitudinal') {
+      if (owner['kind'] == 'shell') {
+        addLongWeld(ownerId, 0);
+        return welds.last['id'];
+      }
+      final w = {
+        'id': id(),
+        'kind': 'head_joint',
+        'designation':
+            'П${welds.where((w) => w['kind'] != 'circumferential').length + 1}',
+        'connected_part_ids': [ownerId],
+        'geometry': {'offset_mm': 0}
+      };
+      (data['welds'] as List).add(w);
+      return w['id'] as String;
     }
-    final candidates=welds.where((w)=>(w['connected_part_ids'] as List).contains(ownerId));
-    final w=welds.contains(owner)?owner:candidates.where((w)=>preset.contains('ring')?w['kind']=='circumferential':w['kind']!='circumferential').firstOrNull;
-    if(w==null) throw StateError('Сначала выберите соответствующий шов');
-    if(preset=='ring') return w['id'];
-    if(preset=='profile') {
-      final section={'id':id(),'kind':'weld_profile','owner_id':w['id'],'designation':'А–А','method':'ТВ','positions':['Основной металл','ЗТВ','Шов','ЗТВ','Основной металл']};
-      (data.putIfAbsent('sections',()=>[]) as List).add(section);return w['id'];
+    final candidates =
+        welds.where((w) => (w['connected_part_ids'] as List).contains(ownerId));
+    final w = welds.contains(owner)
+        ? owner
+        : candidates
+            .where((w) => preset.contains('ring')
+                ? w['kind'] == 'circumferential'
+                : w['kind'] != 'circumferential')
+            .firstOrNull;
+    if (w == null) throw StateError('Сначала выберите соответствующий шов');
+    if (preset == 'ring') return w['id'];
+    if (preset == 'profile') {
+      final section = {
+        'id': id(),
+        'kind': 'weld_profile',
+        'owner_id': w['id'],
+        'designation': 'А–А',
+        'method': 'ТВ',
+        'positions': ['Основной металл', 'ЗТВ', 'Шов', 'ЗТВ', 'Основной металл']
+      };
+      (data.putIfAbsent('sections', () => []) as List).add(section);
+      return w['id'];
     }
-    final z={'id':id(),'kind':'weld_zone','designation':'${zones.length+1} уч.','weld_id':w['id'],'planned_methods':['УЗК','ПВК'],'coverage':w['kind']=='circumferential'?{'kind':'sector','start':270,'end':300}:{'kind':'interval','start':.2,'end':.4}};
-    (data['control_zones'] as List).add(z);return z['id'] as String;
+    final z = {
+      'id': id(),
+      'kind': 'weld_zone',
+      'designation': '${zones.length + 1} уч.',
+      'weld_id': w['id'],
+      'planned_methods': ['УЗК', 'ПВК'],
+      'coverage': w['kind'] == 'circumferential'
+          ? {'kind': 'sector', 'start': 270, 'end': 300}
+          : {'kind': 'interval', 'start': .2, 'end': .4}
+    };
+    (data['control_zones'] as List).add(z);
+    return z['id'] as String;
   }
 
   VesselEntity addCover(String manwayId) {
@@ -395,8 +504,13 @@ class VesselGeometry {
       existing[i]['archived'] = i >= count;
     }
     final shell = entity(ownerId)?['kind'] == 'shell';
-    final nozzle = ['nozzle','manway'].contains(entity(ownerId)?['kind']);
-    const cardinal = [[.18,.5],[.82,.5],[.5,.18],[.5,.82]];
+    final nozzle = ['nozzle', 'manway'].contains(entity(ownerId)?['kind']);
+    const cardinal = [
+      [.18, .5],
+      [.82, .5],
+      [.5, .18],
+      [.5, .82]
+    ];
     for (var i = existing.length; i < count; i++) {
       (data['control_points'] as List).add(<String, dynamic>{
         'id': id(),
@@ -409,10 +523,14 @@ class VesselGeometry {
           'mode': 'schematic',
           'u': shell
               ? (i ~/ 4 + 1) / ((count / 4).ceil() + 1)
-              : nozzle && count <= 4 ? cardinal[i][0] : .5 + .3 * math.sin(i * 2 * math.pi / count),
+              : nozzle && count <= 4
+                  ? cardinal[i][0]
+                  : .5 + .3 * math.sin(i * 2 * math.pi / count),
           'v': shell
               ? (i % 4 + .5) / 4
-              : nozzle && count <= 4 ? cardinal[i][1] : .5 - .3 * math.cos(i * 2 * math.pi / count)
+              : nozzle && count <= 4
+                  ? cardinal[i][1]
+                  : .5 - .3 * math.cos(i * 2 * math.pi / count)
         }
       });
     }
@@ -457,9 +575,10 @@ class VesselGeometry {
     final r = diameter == null
         ? 0
         : (p['radius_projection_mm'] as num).toDouble() / diameter;
-    if (p['angle_convention']=='visio-head-2026') {
-      final sign=owner?['side']=='A' ? -1 : 1;
-      return math.Point(.5+sign*r*math.cos(a*math.pi/180),.5-r*math.sin(a*math.pi/180));
+    if (p['angle_convention'] == 'visio-head-2026') {
+      final sign = owner?['side'] == 'A' ? -1 : 1;
+      return math.Point(.5 + sign * r * math.cos(a * math.pi / 180),
+          .5 - r * math.sin(a * math.pi / 180));
     }
     return math.Point(.5 + r * math.sin(a * math.pi / 180),
         .5 - r * math.cos(a * math.pi / 180));
