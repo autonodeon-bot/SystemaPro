@@ -10,8 +10,8 @@ export function unit(g:VesselDocument,e:Entity):XY {
   if(e.kind==='longitudinal')return{x:.5,y:mod(e.geometry.theta_deg-cut(g))/360};
   if(p.mode!=='physical')return{x:p.u??.5,y:p.v??.5};
   const a=mod(p.theta_deg-(owner?.kind==='shell'?cut(g):0))*Math.PI/180;
-  if(owner?.kind==='shell')return{x:p.z_local_mm/owner.dimensions.length_mm,y:mod(p.theta_deg-cut(g))/360};
-  const r=p.radius_projection_mm/owner!.dimensions.diameter_mm;
+  if(owner?.kind==='shell'){const length=owner.dimensions?.length_mm;return{x:Number.isFinite(length)&&length>0?p.z_local_mm/length:.5,y:mod(p.theta_deg-cut(g))/360};}
+  const diameter=owner!.dimensions?.diameter_mm,r=Number.isFinite(diameter)&&diameter>0?p.radius_projection_mm/diameter:0;
   return p.angle_convention==='visio-head-2026'?{x:.5+(owner!.side==='A'?-1:1)*r*Math.cos(a),y:.5-r*Math.sin(a)}:{x:.5+r*Math.sin(a),y:.5-r*Math.cos(a)};
 }
 export function placement(g:VesselDocument,e:Entity,u:number,v:number):Entity {

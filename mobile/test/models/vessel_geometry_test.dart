@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:es_td_ngo_mobile/models/vessel_geometry.dart';
 import 'package:es_td_ngo_mobile/widgets/vessel_drawing.dart';
@@ -8,26 +9,37 @@ import 'package:flutter/widgets.dart';
 import 'package:es_td_ngo_mobile/models/vessel_checklist.dart';
 
 void main() {
-  test('orientation renames heads and preserves IDs and physical positions', () {
-    final g=VesselGeometry.create();
-    final heads=g.parts.where((p)=>p['kind']=='head').toList();
-    final ids=heads.map((p)=>p['id']).toList();
-    expect(heads.map((p)=>p['designation']).toList(), ['Верхнее днище','Нижнее днище']);
-    g.data['orientation']='horizontal';g.orientHeadNames();
-    expect(heads.map((p)=>p['designation']).toList(), ['Левое днище','Правое днище']);
-    expect(heads.map((p)=>p['id']).toList(),ids);
-    g.data['orientation']='vertical';g.orientHeadNames();
-    expect(exportVesselSvg(g),contains('Верхнее днище'));
-    expect(exportVesselSvg(g),isNot(contains('Левое днище')));
+  test('orientation renames heads and preserves IDs and physical positions',
+      () {
+    final g = VesselGeometry.create();
+    final heads = g.parts.where((p) => p['kind'] == 'head').toList();
+    final ids = heads.map((p) => p['id']).toList();
+    expect(heads.map((p) => p['designation']).toList(),
+        ['Верхнее днище', 'Нижнее днище']);
+    g.data['orientation'] = 'horizontal';
+    g.orientHeadNames();
+    expect(heads.map((p) => p['designation']).toList(),
+        ['Левое днище', 'Правое днище']);
+    expect(heads.map((p) => p['id']).toList(), ids);
+    g.data['orientation'] = 'vertical';
+    g.orientHeadNames();
+    expect(exportVesselSvg(g), contains('Верхнее днище'));
+    expect(exportVesselSvg(g), isNot(contains('Левое днище')));
   });
-  test('fresh and empty-view documents accept generated detail views before reload', () {
+  test(
+      'fresh and empty-view documents accept generated detail views before reload',
+      () {
     final fresh = VesselGeometry.create();
     final emptyViews = VesselGeometry.copy(fresh.data)..['views'] = [];
     for (final model in [fresh, VesselGeometry.load(emptyViews)]) {
       final views = model.data['views'] as List;
-      views.add(<String, dynamic>{'id': 'detail', 'kind': 'part_detail',
-        'part_ids': [model.shells.first['id']], 'revision': 1,
-        'image_path': '/test/detail.png'});
+      views.add(<String, dynamic>{
+        'id': 'detail',
+        'kind': 'part_detail',
+        'part_ids': [model.shells.first['id']],
+        'revision': 1,
+        'image_path': '/test/detail.png'
+      });
       expect(VesselGeometry.load(model.data).data['views'].length, 2);
     }
   });
@@ -94,6 +106,70 @@ void main() {
     expect(g.points.map((p) => p['id']).toList(), ids);
     expect(g.points.any((p) => p['archived'] == true), false);
   });
+  test('head template uses perpendicular diameters and shifts around fittings',
+      () {
+    final g = VesselGeometry.create();
+    final head = g.parts.firstWhere((p) => p['side'] == 'A');
+    head['dimensions'] = {'diameter_mm': 2000};
+    g.setPointTemplate(head['id'], 12);
+    var points = g.points.where((p) => p['archived'] != true).toList();
+    expect(points.where((p) => p['placement']['v'] == .5).length, 6);
+    expect(points.where((p) => p['placement']['u'] == .5).length, 6);
+    expect(
+        points.every(
+            (p) => p['placement']['angle_convention'] == 'visio-head-2026'),
+        isTrue);
+    final manway = g.addElement(head['id'], 'manway');
+    manway['dimensions'] = {'diameter_mm': 600};
+    g.setPointTemplate(head['id'], 12);
+    points = g.points.where((p) => p['archived'] != true).toList();
+    for (final p in points) {
+      final u = (p['placement']['u'] as num).toDouble();
+      final v = (p['placement']['v'] as num).toDouble();
+      expect(math.sqrt(math.pow(u - .5, 2) + math.pow(v - .5, 2)),
+          greaterThanOrEqualTo(.175 - 1e-9));
+    }
+  });
+  test('template preserves measured point positions and stable IDs', () {
+    final g = VesselGeometry.create();
+    final head = g.parts.first;
+    g.setPointTemplate(head['id'], 12);
+    final first = g.points.first;
+    first['placement'] = {
+      'mode': 'schematic',
+      'u': .41,
+      'v': .5,
+      'angle_convention': 'visio-head-2026'
+    };
+    final before = VesselGeometry.copy(first['placement']);
+    final ids = g.points.map((p) => p['id']).toList();
+    g.setPointTemplate(head['id'], 6, preservePointIds: {first['id']});
+    expect(first['placement'], before);
+    expect(g.points.map((p) => p['id']).toList(), ids);
+    expect(g.points.where((p) => p['archived'] != true).length, 6);
+  });
+  test('legacy physical head angles keep the same projection after loading',
+      () {
+    for (final side in ['A', 'B']) {
+      final g = VesselGeometry.create();
+      final head = g.parts.firstWhere((p) => p['side'] == side);
+      head['dimensions'] = {'diameter_mm': 2000};
+      final e = g.addElement(head['id'], 'nozzle');
+      e['placement'] = {
+        'mode': 'physical',
+        'radius_projection_mm': 500,
+        'theta_deg': side == 'A' ? 0 : 90
+      };
+      final before = g.position(e);
+      final restored = VesselGeometry.load(g.data);
+      final after = restored.position(restored.elements.first);
+      expect(after.x, closeTo(before.x, 1e-9));
+      expect(after.y, closeTo(before.y, 1e-9));
+      expect(restored.elements.first['placement']['angle_convention'],
+          'visio-head-2026');
+      expect((restored.data['revision_history'] as List).length, 1);
+    }
+  });
   test('shared weld with coverage prevents destructive topology change', () {
     final g = VesselGeometry.create();
     (g.data['control_zones'] as List)
@@ -159,7 +235,7 @@ void main() {
   test('shared backend fixture preserves IDs, coordinates and the control plan',
       () {
     final raw = jsonDecode(
-        File('../fixtures/vessel-constructor-v2.json').readAsStringSync())
+            File('../fixtures/vessel-constructor-v2.json').readAsStringSync())
         as Map<String, dynamic>;
     final restored = VesselGeometry.load(raw);
     expect(restored.validateForSave, returnsNormally);
@@ -223,4 +299,83 @@ void main() {
       expect(g.points.last['body_number'], count * 12);
     });
   }
+  test('review reports overlaps without rejecting points on a nozzle', () {
+    final g = VesselGeometry.create();
+    final shell = g.shells.first;
+    shell['dimensions'] = {'length_mm': 2000, 'diameter_mm': 1000};
+    final nozzle = g.addElement(shell['id'], 'nozzle');
+    nozzle['dimensions'] = {'diameter_mm': 100};
+    nozzle['placement'] = {'mode': 'schematic', 'u': .3, 'v': .5};
+    g.setPointTemplate(nozzle['id'], 4);
+    g.setPointTemplate(shell['id'], 1);
+    final shellPoint = g.points.firstWhere((p) => p['owner_id'] == shell['id']);
+    shellPoint['placement'] = {'mode': 'schematic', 'u': .3, 'v': .5};
+    final issues = g.review();
+    expect(issues.any((i) => i.message.contains('точка пересекается')), isTrue);
+    expect(
+        issues.any((i) =>
+            i.message.contains('Точки') && i.message.contains('пересекаются')),
+        isFalse);
+    expect(g.validateForSave, returnsNormally);
+  });
+  test('review blocks duplicate IDs, invalid coordinates and orphan references',
+      () {
+    final g = VesselGeometry.create();
+    final shell = g.shells.first;
+    shell['dimensions'] = {'length_mm': 2000, 'diameter_mm': 1000};
+    final first = g.addElement(shell['id'], 'nozzle');
+    final second = g.addElement(shell['id'], 'valve');
+    second['id'] = first['id'];
+    first['placement'] = {'mode': 'schematic', 'u': 1.2, 'v': .5};
+    (g.data['control_zones'] as List).add({
+      'id': 'orphan-zone',
+      'weld_id': 'missing-weld',
+      'designation': 'Зона'
+    });
+    final errors =
+        g.review().where((i) => i.level == VesselIssueLevel.error).toList();
+    expect(errors.any((i) => i.message.contains('идентификатор')), isTrue);
+    expect(
+        errors.any((i) => i.message.contains('координаты вне части')), isTrue);
+    expect(errors.any((i) => i.message.contains('шов не найден')), isTrue);
+    expect(g.validateForSave, throwsStateError);
+  });
+  test('review rejects oversized plans without pairwise overlap scanning', () {
+    final g = VesselGeometry.create();
+    final shell = g.shells.first;
+    shell['dimensions'] = {'length_mm': 2000, 'diameter_mm': 1000};
+    g.setPointTemplate(shell['id'], 1);
+    final template = g.points.single;
+    for (var i = 1; i <= 500; i++) {
+      final point = VesselGeometry.copy(template);
+      point['id'] = 'oversized-point-$i';
+      point['local_number'] = i + 1;
+      (g.data['control_points'] as List).add(point);
+    }
+    final issues = g.review();
+    expect(
+        issues.any((issue) =>
+            issue.level == VesselIssueLevel.error &&
+            issue.message.contains('больше 500')),
+        isTrue);
+    expect(
+        issues.any((issue) => issue.message.contains('Большая схема')), isTrue);
+    expect(
+        issues.any((issue) => issue.message.contains('пересекаются')), isFalse);
+    expect(g.validateForSave, throwsStateError);
+  });
+  test('review ignores archived overlaps and accepts finite schematic geometry',
+      () {
+    final g = VesselGeometry.create();
+    final shell = g.shells.first;
+    shell['dimensions'] = {'length_mm': 2000, 'diameter_mm': 1000};
+    final a = g.addElement(shell['id'], 'nozzle');
+    final b = g.addElement(shell['id'], 'nozzle');
+    a['placement'] = {'mode': 'schematic', 'u': .3, 'v': .5};
+    b['placement'] = {'mode': 'schematic', 'u': .3, 'v': .5};
+    b['archived'] = true;
+    expect(g.review().where((i) => i.message.contains('близко к элементу')),
+        isEmpty);
+    expect(g.validateForSave, returnsNormally);
+  });
 }

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../models/vessel_geometry.dart';
+import '../services/vessel_performance_telemetry.dart';
 import '../models/vessel_editor_tools.dart';
 import '../models/vessel_assemblies.dart';
 import 'vessel_drawing.dart';
@@ -269,9 +270,13 @@ class VesselEditorCanvasState extends State<VesselEditorCanvas> {
 
   @override
   Widget build(BuildContext context) {
+    final stopwatch = Stopwatch()..start();
     final layout = VesselDrawingLayout(
         _preview ?? widget.geometry, vesselSheetSize(widget.geometry),
         detail: widget.detail, exteriorB: widget.exteriorB);
+    stopwatch.stop();
+    VesselPerformanceTelemetry.record('render.layout', stopwatch.elapsed,
+        count: layout.marks.length);
     return Stack(key: _viewport, children: [
       Positioned.fill(
           child: ClipRect(

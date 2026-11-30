@@ -42,6 +42,7 @@ class VesselSchemeConstructorScreen extends StatefulWidget {
   final String? initialOrientation;
   final String? initialEquipmentKind;
   final String? initialFormId;
+  final Future<Map<String, dynamic>?> Function()? reloadAppliedGeometry;
 
   const VesselSchemeConstructorScreen({
     super.key,
@@ -53,6 +54,7 @@ class VesselSchemeConstructorScreen extends StatefulWidget {
     this.initialOrientation,
     this.initialEquipmentKind,
     this.initialFormId,
+    this.reloadAppliedGeometry,
   });
 
   @override
@@ -386,6 +388,7 @@ class _VesselSchemeConstructorScreenState
         measuredPointIds: widget.measuredPointIds,
         measuredZoneIds: widget.measuredZoneIds,
         legacyMeasurements: widget.legacyMeasurements,
+        reloadAppliedGeometry: widget.reloadAppliedGeometry,
       );
     }
     return Scaffold(

@@ -47,6 +47,15 @@ String exportVesselSvg(VesselGeometry model,
     } else {
       out.write(
           '<ellipse cx="${r.center.dx}" cy="${r.center.dy}" rx="${r.width / 2}" ry="${r.height / 2}"/>');
+      if (detail != null) {
+        final labels = p['side'] == 'A'
+            ? ['90°', '180°', '270°', '0°']
+            : ['90°', '0°', '270°', '180°'];
+        text(labels[0], r.center.dx, r.top - 8);
+        text(labels[1], r.right + 4, r.center.dy);
+        text(labels[2], r.center.dx, r.bottom - 4);
+        text(labels[3], r.left - 30, r.center.dy);
+      }
     }
     text(p['designation'], r.left + 6,
         p['kind'] == 'shell' ? r.top + 18 : r.bottom + 16);

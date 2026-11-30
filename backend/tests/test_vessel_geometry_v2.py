@@ -46,6 +46,33 @@ def test_cover_detail(geometry):
     assert png.startswith(b'\x89PNG')
 
 
+@pytest.mark.parametrize('side,theta',[('A',0),('A',90),('B',0),('B',90)])
+def test_legacy_head_angles_migrate_without_moving_results(geometry,side,theta):
+    head=next(p for p in geometry['parts'] if p['kind']=='head' and p['side']==side)
+    head['dimensions']['diameter_mm']=2000
+    geometry['revision_history']=[]
+    element={'id':f'test-{side}-{theta}','kind':'nozzle','parent_id':head['id'],
+             'designation':'П','placement':{'mode':'physical','radius_projection_mm':500,'theta_deg':theta}}
+    geometry['elements'].append(element)
+    before=position(element,head)
+    migrated=normalize_v2(geometry)
+    after=position(migrated['elements'][-1],next(p for p in migrated['parts'] if p['id']==head['id']))
+    assert after==pytest.approx(before)
+    assert migrated['elements'][-1]['placement']['angle_convention']=='visio-head-2026'
+    assert migrated['revision_history'][0]['old_placement']==element['placement']
+
+
+@pytest.mark.parametrize('side,left,right',[('A','0°','180°'),('B','180°','0°')])
+def test_head_detail_uses_visio_zero_without_opt_in(geometry,side,left,right):
+    import re
+    from vessel_geometry_v2 import render_v2
+    geometry['elements']=[];geometry['control_points']=[];geometry['control_zones']=[];geometry['sections']=[]
+    head=next(p for p in geometry['parts'] if p['kind']=='head' and p['side']==side)
+    svg=render_v2(geometry,1190,842,detail=head['id'],svg=True)[0].decode('utf-8')
+    labels=re.findall(r'<text[^>]*>(90°|180°|270°|0°)</text>',svg)
+    assert labels==['90°',right,'270°',left]
+
+
 def test_vector_pdf_and_svg(geometry):
     import fitz
     from vessel_vector import export_pdf

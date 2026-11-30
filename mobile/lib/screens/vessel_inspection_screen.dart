@@ -2156,6 +2156,31 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
                 _checklist.orientation ?? _checklist.constructionType,
             initialEquipmentKind: typeCode,
             initialFormId: formId,
+            reloadAppliedGeometry: () async {
+              final records =
+                  await _apiService.getInspections(widget.equipment.id);
+              Map<String, dynamic>? match;
+              for (final record in records) {
+                if (_inspectionId != null &&
+                    record['id']?.toString() == _inspectionId) {
+                  match = record;
+                  break;
+                }
+                if (widget.assignmentId != null &&
+                    (record['assignment_id'] ??
+                                record['data']?['assignment_id'])
+                            ?.toString() ==
+                        widget.assignmentId) {
+                  match ??= record;
+                }
+              }
+              final data = match?['data'];
+              final base = data is Map ? data['base_vessel_scheme'] : null;
+              final geometry = base is Map ? base['geometry'] : null;
+              return geometry is Map
+                  ? Map<String, dynamic>.from(geometry)
+                  : _checklist.baseVesselScheme?.geometry;
+            },
           ),
         ),
       );

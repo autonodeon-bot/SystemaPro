@@ -273,7 +273,7 @@ export const API_BASE = import.meta.env.DEV && _envApiBase != null
   : '';
 
 /** Единая версия приложения (отображается в UI и в package.json) */
-export const APP_VERSION = '3.7.45';
+export const APP_VERSION = '3.8.0';
 
 /** Короткое имя продукта в интерфейсе (веб и мобильное). */
 export const SYSTEM_SHORT_NAME = 'Монитор';
@@ -299,10 +299,12 @@ export const SYSTEM_SIDEBAR_BADGE_LETTER = 'М';
 export const SYSTEM_SIDEBAR_TITLE_AFTER_BADGE = 'онитор';
 
 /** Дата актуализации блока «Что нового» и верхних записей changelog (ДД.ММ.ГГГГ). */
-export const RELEASE_NOTES_DATE = '19.11.2026';
+export const RELEASE_NOTES_DATE = '30.11.2026';
 
 /** Краткий список последних заметных изменений для дашборда (обновлять вместе с релизом). */
 export const DASHBOARD_WHATS_NEW_ITEMS: readonly string[] = [
+  'Конструктор 3.8.0+90: проверка геометрии, объединение серверных изменений, быстрые свойства, множественный выбор и PDF-предпросмотр.',
+  'Конструктор 3.7.46+89: сохранённая схема, единый отсчёт Visio, перпендикулярные точки и обход штуцеров.',
   'Конструктор 3.7.45+88: перетаскивание элементов, редактирование угла шва и отдельный экран свойств.',
   '20 инструментов: сетка и привязки, поиск, слои, дублирование, блокировка, выравнивание, линейка и архив.',
   'Приложение 3.7.43+86: переходы между страницами последовательно сохраняют все введённые значения.',
@@ -352,8 +354,8 @@ export const ASSIGNMENT_TYPE_SELECT_OPTIONS: { value: string; label: string }[] 
 ];
 
 // Версия мобильного APK, который реально лежит по MOBILE_APK_URL
-export const MOBILE_APP_VERSION = '3.7.45';
-export const MOBILE_APP_BUILD = '88';
+export const MOBILE_APP_VERSION = '3.8.0';
+export const MOBILE_APP_BUILD = '90';
 
 /** URL скачивания мобильного APK. В dev можно задать VITE_MOBILE_APK_URL в .env */
 export const MOBILE_APK_URL =

@@ -18,6 +18,7 @@ import '../services/vessel_remote_assets.dart';
 import '../models/vessel_merge.dart';
 import '../services/vessel_constructor_store.dart';
 import '../services/vessel_svg_export.dart';
+import '../services/vessel_performance_telemetry.dart';
 import '../widgets/vessel_drawing.dart';
 import '../widgets/vessel_editor_canvas.dart';
 import '../widgets/vessel_elements_editor.dart';
@@ -88,6 +89,7 @@ class VesselConstructorV2Screen extends StatefulWidget {
   final Set<String> measuredPointIds;
   final Set<String> measuredZoneIds;
   final List<Map<String, dynamic>> legacyMeasurements;
+  final Future<Map<String, dynamic>?> Function()? reloadAppliedGeometry;
   const VesselConstructorV2Screen(
       {super.key,
       this.initialGeometry,
@@ -97,7 +99,8 @@ class VesselConstructorV2Screen extends StatefulWidget {
       required this.draftKey,
       this.measuredPointIds = const {},
       this.measuredZoneIds = const {},
-      this.legacyMeasurements = const []});
+      this.legacyMeasurements = const [],
+      this.reloadAppliedGeometry});
   @override
   State<VesselConstructorV2Screen> createState() =>
       _VesselConstructorV2ScreenState();
@@ -129,6 +132,12 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
       allowPop = false;
   final transform = TransformationController();
   final canvasKey = GlobalKey<VesselEditorCanvasState>();
+  Map<String, VesselPerformanceMetric> performance = {};
+  List<VesselValidationIssue>? _reviewCache;
+  VesselGeometry? _reviewGeometry;
+  int? _reviewRevision;
+  int? _serverRevision;
+  static const _revisionTimeout = Duration(seconds: 20);
   static const steps = [
     'Основа',
     'Части и швы',
@@ -150,6 +159,17 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
 
   void refresh() {
     if (mounted) setState(() {});
+  }
+
+  List<VesselValidationIssue> get reviewIssues {
+    final geometry = g;
+    final revision = (geometry.data['revision'] as num?)?.toInt();
+    if (!identical(_reviewGeometry, geometry) || _reviewRevision != revision) {
+      _reviewGeometry = geometry;
+      _reviewRevision = revision;
+      _reviewCache = geometry.review();
+    }
+    return _reviewCache!;
   }
 
   Future<void> restore() async {
@@ -235,12 +255,16 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (ready && state != AppLifecycleState.resumed) store.flush();
+    if (ready && state != AppLifecycleState.resumed) {
+      store.flush();
+      VesselPerformanceTelemetry.flush();
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    VesselPerformanceTelemetry.flush();
     store.removeListener(refresh);
     store.dispose();
     transform.dispose();
@@ -253,6 +277,188 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
     }
+  }
+
+  Future<void> loadPerformance() async {
+    final data = await VesselPerformanceTelemetry.read();
+    if (mounted) setState(() => performance = data);
+  }
+
+  Future<bool> ensureAppliedVersion() async {
+    _serverRevision = null;
+    final loader = widget.reloadAppliedGeometry;
+    if (loader == null) return true;
+    Map<String, dynamic>? remote;
+    try {
+      remote = await loader().timeout(_revisionTimeout);
+    } catch (_) {
+      message(
+          'Сервер недоступен: конфликт версий не проверен. Схема останется локальной.');
+      return true;
+    }
+    if (remote == null) return true;
+    _serverRevision = (remote['revision'] as num?)?.toInt();
+    if (VesselMerge.same(store.baseGeometry, remote)) return true;
+    if (!mounted) return false;
+    final comparison = VesselMerge(store.baseGeometry, g.data, remote);
+    if (comparison.conflicts.isEmpty) {
+      final merge = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+                  title: const Text('Схема изменилась на сервере'),
+                  content: const Text(
+                      'Есть независимые изменения применённой версии. Объединить их с текущей схемой?'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(c, false),
+                        child: const Text('Моя версия')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(c, true),
+                        child: const Text('Объединить'))
+                  ]));
+      if (merge == null) return false;
+      if (merge) {
+        edit((m) => m.replace(comparison.merged));
+        message('Независимые изменения объединены.');
+      } else {
+        final serverRevision = (remote['revision'] as num?)?.toInt();
+        if (serverRevision != null) {
+          final localRevision = (g.data['revision'] as num?)?.toInt() ?? 0;
+          g.data['base_revision'] = serverRevision;
+          g.data['revision'] = localRevision > serverRevision
+              ? localRevision + 1
+              : serverRevision + 1;
+        }
+      }
+      return true;
+    }
+    if (!mounted) return false;
+    final merge = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+                title: const Text('Конфликт с применённой схемой'),
+                content: Text(
+                    'На сервере другая ревизия. Конфликтов: ${comparison.conflicts.length}. Объединить версии перед применением?'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c),
+                      child: const Text('Отмена')),
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, false),
+                      child: const Text('Моя версия')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(c, true),
+                      child: const Text('Объединить'))
+                ]));
+    if (merge == null) return false;
+    if (!merge) {
+      final serverRevision = (remote['revision'] as num?)?.toInt();
+      if (serverRevision != null) {
+        final localRevision = (g.data['revision'] as num?)?.toInt() ?? 0;
+        g.data['base_revision'] = serverRevision;
+        g.data['revision'] = localRevision > serverRevision
+            ? localRevision + 1
+            : serverRevision + 1;
+      }
+      return true;
+    }
+    while (comparison.conflicts.isNotEmpty && mounted) {
+      if (!mounted) return false;
+      final conflict = comparison.conflicts.first;
+      final local = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+                  title: const Text('Изменения одной и той же детали'),
+                  content: SingleChildScrollView(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        Text(
+                            '${_conflictSectionName(conflict.key)}${conflict.path.isEmpty ? '' : ' · ${conflict.path.join(' → ')}'}'),
+                        const Text('Моя версия',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
+                        Text(_conflictDescription(
+                            conflict.local, conflict.remote)),
+                        const Divider(),
+                        const Text('Сервер',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
+                        Text(_conflictDescription(
+                            conflict.remote, conflict.local))
+                      ])),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(c, false),
+                        child: const Text('Сервер')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(c, true),
+                        child: const Text('Моя версия'))
+                  ]));
+      if (local == null) return false;
+      comparison.choose(conflict, local);
+    }
+    edit((m) => m.replace(comparison.merged));
+    message('Версии объединены. Проверьте схему перед применением.');
+    return true;
+  }
+
+  Future<void> showReview({List<VesselValidationIssue>? issues}) async {
+    final values = issues ?? g.review();
+    await showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+                title: Text('Проверка схемы · ${values.length}'),
+                content: SizedBox(
+                    width: 520,
+                    height: MediaQuery.sizeOf(c).height * .55,
+                    child: values.isEmpty
+                        ? const Center(child: Text('Замечаний нет'))
+                        : ListView.builder(
+                            itemCount: values.length,
+                            itemBuilder: (_, i) => ListTile(
+                                leading: Icon(
+                                    values[i].level == VesselIssueLevel.error
+                                        ? Icons.error_outline
+                                        : Icons.warning_amber),
+                                title: Text(values[i].message)))),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c),
+                      child: const Text('Закрыть'))
+                ]));
+  }
+
+  Future<bool> confirmReview() async {
+    final issues = g.review();
+    final errors =
+        issues.where((i) => i.level == VesselIssueLevel.error).toList();
+    if (errors.isNotEmpty) {
+      await showReview(issues: errors);
+      return false;
+    }
+    final warnings =
+        issues.where((i) => i.level == VesselIssueLevel.warning).toList();
+    if (warnings.isEmpty) return true;
+    return await showDialog<bool>(
+            context: context,
+            builder: (c) => AlertDialog(
+                    title: Text('Замечания проверки · ${warnings.length}'),
+                    content: SizedBox(
+                        width: 520,
+                        height: MediaQuery.sizeOf(c).height * .45,
+                        child: ListView.builder(
+                            itemCount: warnings.length,
+                            itemBuilder: (_, i) => ListTile(
+                                leading: const Icon(Icons.warning_amber),
+                                title: Text(warnings[i].message)))),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(c, false),
+                          child: const Text('Вернуться')),
+                      FilledButton(
+                          onPressed: () => Navigator.pop(c, true),
+                          child: const Text('Применить'))
+                    ])) ??
+        false;
   }
 
   Future<void> rename(VesselEntity e) async {
@@ -1186,13 +1392,10 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
             'Базовый шов (${rings.map((w) => w['designation']).join(', ')})':
                 '${reference?['designation'] ?? ''}',
           axis: '${distance ?? ''}',
-          if (!shell)
-            'Отсчёт: visio / legacy':
-                '${p['angle_convention'] == 'visio-head-2026' ? 'visio' : 'legacy'}',
           'Угол, °': '${p['theta_deg'] ?? 0}'
         },
         hint:
-            '${owner?['designation']} • ноль: ${g.data['coordinate_frame']['zero_description'] ?? 'не задан'}. Для днищ visio: A 0° слева, B 0° справа, 90° сверху. legacy сохраняет прежний отсчёт. Для точного режима задайте размеры части.');
+            '${owner?['designation']} • единый отсчёт Visio: A 0° слева, B 0° справа, 90° сверху. Для точного режима задайте размеры части.');
     if (v == null) return;
     try {
       final dist = number(v[axis]), angle = number(v['Угол, °']);
@@ -1224,8 +1427,7 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                 ? extent - dist
                 : dist,
             if (shell) 'reference_weld_id': chosen!['id'],
-            if (!shell && v['Отсчёт: visio / legacy'] == 'visio')
-              'angle_convention': 'visio-head-2026',
+            if (!shell) 'angle_convention': 'visio-head-2026',
             'theta_deg': angle % 360
           });
     } catch (error) {
@@ -1386,7 +1588,7 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
               '${recommended ?? g.points.where((p) => p['owner_id'] == owner['id'] && p['archived'] != true).length}'
         },
         hint:
-            'Вручную: 2 / 4 для штуцера, 6 для крышки, 12 для обечайки или другое число. Раскладка условная, уточните физические координаты. Уменьшение архивирует лишние точки и сохраняет их ID.');
+            'На днищах и крышках точки располагаются на перпендикулярных диаметрах 0–180° и 90–270°. Точки на штуцерах смещаются влево или вправо. Точки с результатами сохраняют положение; уменьшение архивирует лишние.');
     if (v == null) return;
     final n = int.tryParse(v.values.first);
     if (n == null || n < 0 || n > 100) {
@@ -1397,7 +1599,8 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
         .where((p) => p['owner_id'] == owner['id'] && p['archived'] != true)
         .toList();
     if (n < old.length && !await confirmPointArchive()) return;
-    edit((m) => m.setPointTemplate(owner['id'], n));
+    edit((m) => m.setPointTemplate(owner['id'], n,
+        preservePointIds: widget.measuredPointIds));
   }
 
   Future<void> addWeld(VesselEntity p) async {
@@ -1650,6 +1853,113 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                     builder: (_, __) => properties(
                         closePanel: () => Navigator.pop(panelContext)))),
           )));
+
+  Future<void> quickProperties() async {
+    final e = g.entity(store.selection);
+    final count = selectionIds.length;
+    await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (c) => SafeArea(
+                child: SingleChildScrollView(
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+              ListTile(
+                  title: Text(count > 1
+                      ? 'Выбрано объектов: $count'
+                      : e?['designation']?.toString() ??
+                          'Точка ${e?['body_number'] ?? e?['local_number'] ?? ''}'),
+                  subtitle: const Text('Быстрые действия')),
+              const Divider(height: 1),
+              if (count > 1) ...[
+                ListTile(
+                    leading: const Icon(Icons.lock),
+                    title: const Text('Заблокировать выбранные'),
+                    onTap: () {
+                      Navigator.pop(c);
+                      edit((m) {
+                        for (final id in selectionIds) {
+                          m.entity(id)?['locked'] = true;
+                        }
+                      });
+                    }),
+                ListTile(
+                    leading: const Icon(Icons.lock_open),
+                    title: const Text('Разблокировать выбранные'),
+                    onTap: () {
+                      Navigator.pop(c);
+                      edit((m) {
+                        for (final id in selectionIds) {
+                          m.entity(id)?['locked'] = false;
+                        }
+                      });
+                    }),
+                ListTile(
+                    leading: const Icon(Icons.copy_all),
+                    title: const Text('Дублировать элементы'),
+                    onTap: () {
+                      Navigator.pop(c);
+                      duplicateSelection();
+                    }),
+                ListTile(
+                    leading: const Icon(Icons.group_work),
+                    title: const Text('Объединить в группу'),
+                    onTap: () {
+                      Navigator.pop(c);
+                      groupSelection();
+                    })
+              ] else if (e != null) ...[
+                ListTile(
+                    leading: const Icon(Icons.edit),
+                    title: const Text('Переименовать'),
+                    onTap: () {
+                      Navigator.pop(c);
+                      rename(e);
+                    }),
+                ListTile(
+                    leading: const Icon(Icons.notes),
+                    title: const Text('Заметка'),
+                    onTap: () {
+                      Navigator.pop(c);
+                      note(e);
+                    }),
+                ListTile(
+                    leading: Icon(
+                        e['locked'] == true ? Icons.lock_open : Icons.lock),
+                    title: Text(e['locked'] == true
+                        ? 'Разблокировать'
+                        : 'Заблокировать'),
+                    onTap: () {
+                      Navigator.pop(c);
+                      edit((m) =>
+                          m.entity(e['id'])!['locked'] = e['locked'] != true);
+                    }),
+                if (g.parts.contains(e) || g.elements.contains(e))
+                  ListTile(
+                      leading: const Icon(Icons.control_point_duplicate),
+                      title: const Text('Шаблон точек'),
+                      onTap: () {
+                        Navigator.pop(c);
+                        template(e);
+                      }),
+                if (g.elements.contains(e) || g.points.contains(e))
+                  ListTile(
+                      leading: const Icon(Icons.pin_drop),
+                      title: const Text('Точное размещение'),
+                      onTap: () {
+                        Navigator.pop(c);
+                        coordinates(e);
+                      })
+              ],
+              const Divider(height: 1),
+              ListTile(
+                  leading: const Icon(Icons.tune),
+                  title: const Text('Все свойства'),
+                  onTap: () {
+                    Navigator.pop(c);
+                    showProperties();
+                  })
+            ]))));
+  }
 
   Widget properties({VoidCallback? closePanel}) {
     final e = g.entity(store.selection);
@@ -2041,66 +2351,102 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
 
   Widget tree({VoidCallback? closePanel}) => AnimatedBuilder(
       animation: Listenable.merge([store, search]),
-      builder: (_, __) => Column(children: [
+      builder: (_, __) {
+        final query = search.value.trim().toLowerCase();
+        final filtered = [
+          ...g.parts,
+          ...g.elements,
+          ...g.welds,
+          ...g.points,
+          ...g.zones,
+          ...g.dimensions
+        ].where((e) =>
+            e['archived'] != true &&
+            (query.isEmpty ||
+                '${e['designation']} ${vesselElementNames[e['kind']] ?? e['kind']} ${e['nominal_dn_mm']} ${e['body_number'] ?? e['local_number']} ${e['group_name']} ${e['status']}'
+                    .toLowerCase()
+                    .contains(query)));
+        return Column(children: [
+          Padding(
+              padding: const EdgeInsets.all(8),
+              child: TextField(
+                  controller: searchInput,
+                  onChanged: (v) => search.value = v,
+                  decoration: InputDecoration(
+                      labelText: 'Поиск: обозначение, тип, ДУ',
+                      prefixIcon: const Icon(Icons.search),
+                      suffixText: '${filtered.length}'))),
+          if (multiple)
             Padding(
-                padding: const EdgeInsets.all(8),
-                child: TextField(
-                    controller: searchInput,
-                    onChanged: (v) => search.value = v,
-                    decoration: const InputDecoration(
-                        labelText: 'Поиск: обозначение, тип, ДУ',
-                        prefixIcon: Icon(Icons.search)))),
-            Expanded(
-                child: ListView(children: [
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Wrap(spacing: 4, children: [
+                  Text('Выбрано: ${selectionIds.length}'),
+                  TextButton(
+                      onPressed: filtered.isEmpty
+                          ? null
+                          : () {
+                              final ids = filtered
+                                  .map((e) => e['id'] as String)
+                                  .toSet();
+                              setState(() {
+                                store.selectionIds = ids;
+                                store.selection = ids.firstOrNull;
+                              });
+                              store.changed();
+                            },
+                      child: const Text('Найденные')),
+                  TextButton(
+                      onPressed: selectionIds.isEmpty
+                          ? null
+                          : () {
+                              setState(() {
+                                store.selectionIds = {};
+                                store.selection = null;
+                              });
+                              store.changed();
+                            },
+                      child: const Text('Снять'))
+                ])),
+          Expanded(
+              child: ListView(children: [
+            ListTile(
+                title: const Text('Весь сосуд'),
+                leading: const Icon(Icons.view_agenda),
+                onTap: () {
+                  setState(() => detail = null);
+                  closePanel?.call();
+                }),
+            for (final e in filtered)
               ListTile(
-                  title: const Text('Весь сосуд'),
-                  leading: const Icon(Icons.view_agenda),
+                  dense: true,
+                  selected: selectionIds.contains(e['id']),
+                  trailing: multiple
+                      ? Checkbox(
+                          value: selectionIds.contains(e['id']),
+                          onChanged: (_) => selectObject(e['id'], toggle: true))
+                      : null,
+                  leading: Icon(e['locked'] == true
+                      ? Icons.lock
+                      : g.welds.contains(e)
+                          ? Icons.linear_scale
+                          : e.containsKey('owner_id')
+                              ? Icons.my_location
+                              : Icons.category),
+                  title: Text(
+                      '${e['designation'] ?? 'Точка ${e['body_number'] ?? e['local_number']}'}'),
+                  subtitle: Text(
+                      '${vesselElementNames[e['kind']] ?? (e['kind'] == 'longitudinal' ? 'Продольный шов' : e['kind'] == 'shell' ? 'Обечайка' : e['kind'] == 'head' ? 'Днище' : e['kind'] ?? 'УЗТ')} · ${g.entity(e['parent_id'] ?? e['owner_id'] ?? e['weld_id'])?['designation'] ?? ''}'),
                   onTap: () {
-                    setState(() => detail = null);
-                    closePanel?.call();
+                    selectObject(e['id'], toggle: multiple);
+                    if (!multiple) closePanel?.call();
                   }),
-              for (final e in [
-                ...g.parts,
-                ...g.elements,
-                ...g.welds,
-                ...g.points,
-                ...g.dimensions
-              ].where((e) =>
-                  e['archived'] != true &&
-                  '${e['designation']} ${vesselElementNames[e['kind']] ?? e['kind']} ${e['nominal_dn_mm']} ${e['body_number'] ?? e['local_number']}'
-                      .toLowerCase()
-                      .contains(search.value.trim().toLowerCase())))
-                ListTile(
-                    dense: true,
-                    selected: selectionIds.contains(e['id']),
-                    trailing: multiple
-                        ? Checkbox(
-                            value: selectionIds.contains(e['id']),
-                            onChanged: (_) =>
-                                selectObject(e['id'], toggle: true))
-                        : null,
-                    leading: Icon(e['locked'] == true
-                        ? Icons.lock
-                        : g.welds.contains(e)
-                            ? Icons.linear_scale
-                            : e.containsKey('owner_id')
-                                ? Icons.my_location
-                                : Icons.category),
-                    title: Text(
-                        '${e['designation'] ?? 'Точка ${e['body_number'] ?? e['local_number']}'}'),
-                    subtitle: Text(
-                        '${vesselElementNames[e['kind']] ?? (e['kind'] == 'longitudinal' ? 'Продольный шов' : e['kind'] == 'shell' ? 'Обечайка' : e['kind'] == 'head' ? 'Днище' : e['kind'] ?? 'УЗТ')} · ${g.entity(e['parent_id'] ?? e['owner_id'])?['designation'] ?? ''}'),
-                    onTap: () {
-                      selectObject(e['id'], toggle: multiple);
-                      closePanel?.call();
-                    }),
-              ListTile(
-                  leading: const Icon(Icons.add),
-                  title: const Text('Добавить обечайку'),
-                  onTap: () =>
-                      edit((m) => store.selection = m.addShell()['id'])),
-            ])),
-          ]));
+            ListTile(
+                leading: const Icon(Icons.add),
+                title: const Text('Добавить обечайку'),
+                onTap: () => edit((m) => store.selection = m.addShell()['id'])),
+          ])),
+        ]);
+      });
   void select(String id) {
     selectObject(id);
   }
@@ -2177,6 +2523,7 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
 
   Future<List<int>> png(
       {String? part, String? drawingLayer, Map? section}) async {
+    final stopwatch = Stopwatch()..start();
     final size = vesselSheetSize(g);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder)..scale(1.5);
@@ -2194,33 +2541,108 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     pic.dispose();
+    stopwatch.stop();
+    VesselPerformanceTelemetry.record('export.png', stopwatch.elapsed);
     return bytes!.buffer.asUint8List();
+  }
+
+  Future<Uint8List> buildSchemePdf() async {
+    final stopwatch = Stopwatch()..start();
+    final doc = pw.Document();
+    final font =
+        pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSans-Regular.ttf'));
+    final base = vesselPaper(g) == 'A3' ? PdfPageFormat.a3 : PdfPageFormat.a4;
+    final format =
+        g.data['orientation'] == 'horizontal' ? base.landscape : base;
+    final issues = g.review();
+    final activePoints = g.points.where((p) => p['archived'] != true).length;
+    doc.addPage(pw.Page(
+        pageFormat: format,
+        margin: const pw.EdgeInsets.all(28),
+        build: (_) => pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text('Карта контроля · предпросмотр',
+                      style: pw.TextStyle(
+                          font: font,
+                          fontSize: 22,
+                          fontWeight: pw.FontWeight.bold)),
+                  pw.SizedBox(height: 16),
+                  pw.Text('Ревизия схемы: ${g.data['revision']}',
+                      style: pw.TextStyle(font: font, fontSize: 12)),
+                  pw.Text(
+                      'Ориентация: ${g.data['orientation'] == 'horizontal' ? 'горизонтальная' : 'вертикальная'}',
+                      style: pw.TextStyle(font: font, fontSize: 12)),
+                  pw.Text(
+                      'Деталей: ${g.parts.length} · элементов: ${g.elements.where((e) => e['archived'] != true).length} · швов: ${g.welds.where((w) => w['archived'] != true).length} · точек плана: $activePoints',
+                      style: pw.TextStyle(font: font, fontSize: 12)),
+                  pw.Text('Замечаний проверки: ${issues.length}',
+                      style: pw.TextStyle(font: font, fontSize: 12)),
+                  pw.SizedBox(height: 20),
+                  pw.Text(
+                      'Предпросмотр содержит план контроля и виды деталей. Официальный отчёт обследования формируется после сохранения результатов.',
+                      style: pw.TextStyle(font: font, fontSize: 11)),
+                  if (issues.isNotEmpty) ...[
+                    pw.SizedBox(height: 20),
+                    pw.Text('Замечания к схеме',
+                        style: pw.TextStyle(
+                            font: font,
+                            fontSize: 14,
+                            fontWeight: pw.FontWeight.bold)),
+                    for (final issue in issues.take(12))
+                      pw.Padding(
+                          padding: const pw.EdgeInsets.only(top: 6),
+                          child: pw.Text('• ${issue.message}',
+                              style: pw.TextStyle(font: font, fontSize: 10)))
+                  ]
+                ])));
+    final details = (g.data['print_settings']?['detail_ids'] as List? ?? [])
+        .where((id) => g.parts.any((p) => p['id'] == id));
+    for (final id in [null, ...details]) {
+      doc.addPage(pw.Page(
+          pageFormat: format,
+          margin: const pw.EdgeInsets.all(12),
+          build: (_) => pw.Center(
+              child: pw.SvgImage(
+                  svg: exportVesselSvg(g, detail: id),
+                  width: format.width - 24,
+                  height: format.height - 24,
+                  fit: pw.BoxFit.contain,
+                  customFontLookup: (_, __, ___) => font))));
+    }
+    final bytes = await doc.save();
+    stopwatch.stop();
+    VesselPerformanceTelemetry.record('export.pdf', stopwatch.elapsed,
+        count: activePoints);
+    return bytes;
+  }
+
+  Future<void> previewScheme() async {
+    setState(() => busy = true);
+    try {
+      final bytes = await buildSchemePdf();
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+              appBar: AppBar(title: const Text('Предпросмотр схемы')),
+              body: SafeArea(
+                  child: PdfPreview(
+                      build: (_) async => bytes,
+                      canChangePageFormat: false,
+                      canChangeOrientation: false,
+                      pdfFileName:
+                          'vessel-scheme-${g.data['revision']}.pdf')))));
+    } catch (e) {
+      message('Не удалось сформировать предпросмотр: $e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> exportPdf() async {
     setState(() => busy = true);
     try {
-      final doc = pw.Document();
-      final font = pw.Font.ttf(
-          await rootBundle.load('assets/fonts/NotoSans-Regular.ttf'));
-      final base = vesselPaper(g) == 'A3' ? PdfPageFormat.a3 : PdfPageFormat.a4;
-      final format =
-          g.data['orientation'] == 'horizontal' ? base.landscape : base;
-      final details = (g.data['print_settings']?['detail_ids'] as List? ?? [])
-          .where((id) => g.parts.any((p) => p['id'] == id));
-      for (final id in [null, ...details]) {
-        doc.addPage(pw.Page(
-            pageFormat: format,
-            margin: const pw.EdgeInsets.all(12),
-            build: (_) => pw.Center(
-                child: pw.SvgImage(
-                    svg: exportVesselSvg(g, detail: id),
-                    width: format.width - 24,
-                    height: format.height - 24,
-                    fit: pw.BoxFit.contain,
-                    customFontLookup: (_, __, ___) => font))));
-      }
-      await Printing.layoutPdf(onLayout: (_) async => doc.save());
+      await Printing.layoutPdf(onLayout: (_) => buildSchemePdf());
     } catch (e) {
       message('Не удалось сформировать PDF: $e');
     } finally {
@@ -2242,12 +2664,22 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
 
   Future<void> apply() async {
     setState(() => busy = true);
+    final total = Stopwatch()..start();
     try {
+      if (!await confirmReview()) return;
+      if (!await ensureAppliedVersion()) return;
+      final validation = Stopwatch()..start();
       g.validateForSave();
+      validation.stop();
+      VesselPerformanceTelemetry.record('apply.validation', validation.elapsed);
+      final draft = Stopwatch()..start();
       await store.flush();
+      draft.stop();
+      VesselPerformanceTelemetry.record('apply.draft', draft.elapsed);
       if (store.saveStatus.startsWith('Не удалось')) {
         throw StateError(store.saveStatus);
       }
+      final render = Stopwatch()..start();
       final dir = await getApplicationDocumentsDirectory();
       final file = File(
           '${dir.path}/vessel_${g.data['model_id']}_${g.data['revision']}.png');
@@ -2285,8 +2717,14 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
           'revision': g.data['revision']
         });
       }
+      render.stop();
+      VesselPerformanceTelemetry.record('apply.render', render.elapsed,
+          count: g.parts.length);
       g.data['equipment_kind'] = widget.equipmentKind;
-      g.data['base_revision'] = widget.initialGeometry?['revision'] ?? 0;
+      g.data['base_revision'] = _serverRevision ??
+          widget.initialGeometry?['revision'] ??
+          (g.data['base_revision'] as num?)?.toInt() ??
+          0;
       g.data['operation_id'] = VesselGeometry.id();
       g.data['form_id'] = widget.formId;
       if (mounted) {
@@ -2303,6 +2741,9 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
     } catch (e) {
       message('Схема не применена: $e');
     } finally {
+      total.stop();
+      VesselPerformanceTelemetry.record('apply.total', total.elapsed,
+          count: g.points.where((p) => p['archived'] != true).length);
       if (mounted) setState(() => busy = false);
     }
   }
@@ -2373,6 +2814,7 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                                             onSelected: (_) {
                                               setState(() => store.step = i);
                                               store.changed();
+                                              if (i == 4) loadPerformance();
                                             }))
                                 ])),
                             Padding(
@@ -2429,18 +2871,46 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                                     '${g.points.where((p) => p['archived'] != true).length} точек (план)')
                               ]),
                             if (store.step == 4)
-                              Row(children: [
-                                Expanded(
-                                    child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 12),
-                                        child: Text(
-                                            '${vesselPaper(g)} · ${g.data['orientation'] == 'horizontal' ? 'альбомный' : 'книжный'}'))),
-                                TextButton.icon(
-                                    onPressed: showPrintSettings,
-                                    icon: const Icon(Icons.print_outlined),
-                                    label: const Text('Печать'))
-                              ]),
+                              Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 4),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Wrap(
+                                            spacing: 8,
+                                            runSpacing: 4,
+                                            children: [
+                                              Text(
+                                                  '${vesselPaper(g)} · ${g.data['orientation'] == 'horizontal' ? 'альбомный' : 'книжный'}'),
+                                              TextButton.icon(
+                                                  onPressed: showReview,
+                                                  icon: const Icon(Icons
+                                                      .fact_check_outlined),
+                                                  label: Text(
+                                                      'Проверка · ${reviewIssues.length}')),
+                                              TextButton.icon(
+                                                  onPressed: busy
+                                                      ? null
+                                                      : previewScheme,
+                                                  icon: const Icon(Icons
+                                                      .picture_as_pdf_outlined),
+                                                  label: const Text(
+                                                      'Предпросмотр')),
+                                              TextButton.icon(
+                                                  onPressed: showPrintSettings,
+                                                  icon: const Icon(
+                                                      Icons.print_outlined),
+                                                  label: const Text('Печать'))
+                                            ]),
+                                        if (performance.isNotEmpty)
+                                          Text(
+                                              'Локальная телеметрия: рендер ${performance['render.layout']?.lastMs ?? '—'} мс · отрисовка ${performance['render.paint']?.lastMs ?? '—'} мс · применение ${performance['apply.total']?.lastMs ?? '—'} мс',
+                                              style: const TextStyle(
+                                                  fontSize: 11,
+                                                  color: Colors.grey))
+                                      ])),
                             if (move || moveLabel)
                               MaterialBanner(
                                   content: Text(moveLabel
@@ -2577,9 +3047,17 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                                       onPressed: busy ? null : addElement,
                                       icon: const Icon(Icons.add),
                                       label: const Text('Элемент')),
+                                  OutlinedButton.icon(
+                                      onPressed: busy ? null : quickProperties,
+                                      icon: const Icon(Icons.bolt),
+                                      label: const Text('Быстро')),
                                   OutlinedButton(
                                       onPressed: busy ? null : showProperties,
                                       child: const Text('Свойства')),
+                                  if (store.step == 4)
+                                    OutlinedButton(
+                                        onPressed: busy ? null : previewScheme,
+                                        child: const Text('Предпросмотр')),
                                   if (store.step == 4)
                                     OutlinedButton(
                                         onPressed: busy ? null : exportPdf,

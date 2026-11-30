@@ -119,7 +119,8 @@ const VesselSchemeConstructor: React.FC = () => {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const equipmentId = params.get('equipment_id') || '';
-  const presetKind = params.get('kind') || params.get('form_id') || '';
+  const inspectionId = params.get('inspection_id') || params.get('inspection') || '';
+  const presetKind = params.get('kind') || params.get('form_id') || (inspectionId ? 'vessel' : '');
 
   const [step, setStep] = useState<'kind' | 'params'>(presetKind ? 'params' : 'kind');
   const [kinds, setKinds] = useState<KindMeta[]>([]);
@@ -392,7 +393,7 @@ const VesselSchemeConstructor: React.FC = () => {
     );
   }
 
-  if (family === 'vessel_development') return <VesselConstructorV2 equipmentId={equipmentId} inspectionId={params.get('inspection_id') || ''} onBack={() => setStep('kind')} />;
+  if (inspectionId || family === 'vessel_development') return <VesselConstructorV2 equipmentId={equipmentId} inspectionId={inspectionId} onBack={() => inspectionId ? navigate(`/equipment/${equipmentId}?inspection=${encodeURIComponent(inspectionId)}`) : setStep('kind')} />;
 
   return (
     <div className="p-4 md:p-6 max-w-7xl mx-auto">

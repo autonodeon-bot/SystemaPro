@@ -39,7 +39,10 @@ class VesselConstructorStore extends ChangeNotifier {
     _undo.add(before);
     if (_undo.length > 50) _undo.removeAt(0);
     _redo.clear();
-    geometry.data['revision'] = (before['revision'] as num).toInt() + 1;
+    final beforeRevision = (before['revision'] as num).toInt();
+    final nextRevision = (geometry.data['revision'] as num?)?.toInt() ?? 0;
+    geometry.data['revision'] =
+        nextRevision > beforeRevision ? nextRevision : beforeRevision + 1;
     changed();
   }
 

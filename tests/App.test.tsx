@@ -1,18 +1,22 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render } from '@testing-library/react'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
 import App from '../App'
+
+const authState = vi.hoisted(() => ({
+  user: null as null | { id: number; username: string; full_name: string; role: string; permissions: string[] },
+}))
 
 vi.mock('../contexts/AuthContext', () => ({
   AuthProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   useAuth: () => ({
-    user: null,
-    token: null,
-    isAuthenticated: false,
+    user: authState.user,
+    token: authState.user ? 'token' : null,
+    isAuthenticated: Boolean(authState.user),
     loading: false,
     login: vi.fn(),
     logout: vi.fn(),
-    hasPermission: () => false,
-    hasRole: () => false,
+    hasPermission: () => true,
+    hasRole: () => true,
     getToken: () => null,
   }),
 }))
@@ -25,6 +29,15 @@ vi.mock('../contexts/ThemeContext', () => ({
     setTheme: vi.fn(),
   }),
 }))
+
+vi.mock('../pages/Dashboard', () => ({
+  default: () => <div>Dashboard</div>,
+}))
+
+beforeEach(() => {
+  authState.user = null
+  window.location.hash = '#/'
+})
 
 describe('App', () => {
   it('рендерится без ошибок', () => {
@@ -41,5 +54,18 @@ describe('App', () => {
     render(<App />)
     const body = document.body.textContent
     expect(body).toBeTruthy()
+  })
+
+  it('показывает конструктор схем инженеру', () => {
+    authState.user = {
+      id: 1,
+      username: 'engineer',
+      full_name: 'Инженер',
+      role: 'engineer',
+      permissions: [],
+    }
+    window.location.hash = '#/dashboard'
+    render(<App />)
+    expect(screen.getByRole('link', { name: 'Конструктор сосуда' })).toBeTruthy()
   })
 })

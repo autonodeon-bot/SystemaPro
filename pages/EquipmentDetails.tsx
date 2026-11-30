@@ -1,5 +1,5 @@
 ﻿import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Calendar, FileText, Info, MapPin, Package, Users, Wrench, Eye, X, Sparkles, Download, Trash2, CheckCircle2, Image as ImageIcon, Target, Upload, Plus, Search, ArrowUpDown } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { API_BASE } from '../constants';
@@ -13,6 +13,8 @@ import {
 const EquipmentDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const currentInspectionId = searchParams.get('inspection') || searchParams.get('inspection_id') || '';
   const { getToken, user } = useAuth();
 
   const [loading, setLoading] = useState(true);
@@ -509,6 +511,7 @@ const EquipmentDetails = () => {
           }
           headers={headers}
           canEdit={canApprove}
+          inspectionId={currentInspectionId}
         />
       )}
       </div>)} {/* end activeTab === 'info' */}
@@ -630,6 +633,15 @@ const EquipmentDetails = () => {
                       >
                         <Eye size={16} /> Предпросмотр
                       </button>
+                      {String(insp.status || '').toUpperCase() === 'DRAFT' && (
+                        <button
+                          onClick={() => navigate(`/vessel-scheme-constructor?equipment_id=${encodeURIComponent(id || '')}&kind=vessel&inspection_id=${encodeURIComponent(insp.id)}`)}
+                          className="bg-accent px-3 py-1 rounded text-white text-sm hover:bg-blue-600"
+                          title="Открыть сохранённую схему обследования"
+                        >
+                          Схема
+                        </button>
+                      )}
                       {canApprove && String(insp.status || '').toUpperCase() !== 'APPROVED' && (
                         <button
                           onClick={() => updateInspectionStatus(insp.id, 'APPROVED')}
@@ -937,7 +949,8 @@ const EquipmentDrawingTemplatesSection: React.FC<{
   drawingCategory?: string;
   headers: HeadersInit | null;
   canEdit: boolean;
-}> = ({ equipmentId, equipmentTypeId: _equipmentTypeId, drawingCategory = 'vessel', headers, canEdit }) => {
+  inspectionId: string;
+}> = ({ equipmentId, equipmentTypeId: _equipmentTypeId, drawingCategory = 'vessel', headers, canEdit, inspectionId }) => {
   const [items, setItems] = useState<DrawingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -1024,6 +1037,7 @@ const EquipmentDrawingTemplatesSection: React.FC<{
                 const kind = kindMap[drawingCategory || ''] || '';
                 const q = new URLSearchParams({ equipment_id: equipmentId });
                 if (kind) q.set('kind', kind);
+                if (inspectionId) q.set('inspection_id', inspectionId);
                 navigate(`/vessel-scheme-constructor?${q.toString()}`);
               }}
               className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-app-soft text-white text-sm font-semibold hover:bg-app-soft/80 border border-app-line"

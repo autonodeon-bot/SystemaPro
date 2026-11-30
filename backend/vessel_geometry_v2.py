@@ -15,6 +15,24 @@ def finite(value: Any, name: str, *, positive=False) -> float:
     return float(value)
 
 
+def migrate_head_angles(g: dict) -> dict:
+    for e in g.get('elements', []) + g.get('control_points', []):
+        owner = next((p for p in g['parts'] if p['id'] == e.get('parent_id', e.get('owner_id'))), None)
+        p = e.get('placement')
+        if not owner or owner.get('kind') not in ('head', 'cover') or not isinstance(p, dict) or p.get('angle_convention') == 'visio-head-2026':
+            continue
+        old = deepcopy(p)
+        if p.get('mode') == 'physical':
+            theta = finite(p.get('theta_deg'), 'theta_deg')
+            p['theta_deg'] = ((theta + 90 if owner.get('side') == 'A' else 90 - theta) % 360)
+        p['angle_convention'] = 'visio-head-2026'
+        if p.get('mode') == 'physical':
+            g.setdefault('revision_history', []).append(dict(entity_id=e['id'],
+                reason='Перевод на единый отсчёт Visio без изменения положения',
+                revision=g['revision'], old_placement=old))
+    return g
+
+
 def normalize_v2(raw: dict) -> dict:
     g = deepcopy(raw)
     if g.get('schema_version') != 2:
@@ -55,6 +73,7 @@ def normalize_v2(raw: dict) -> dict:
         if not p.get('dimension_source'):
             warn(p, 'dimensions', 'Источник размеров не подтверждён')
     part_ids = {p['id'] for p in g['parts']}
+    migrate_head_angles(g)
     settings = g.get('print_settings', {})
     if not isinstance(settings, dict) or settings.get('paper', 'auto') not in ('auto', 'A4', 'A3'):
         raise ValueError('Invalid print settings')
@@ -183,7 +202,7 @@ def render_v2(g: dict, width: int, height: int, *, detail: str | None = None, la
     d = SheetDrawing(d, width, height, _font, minimum_size=15 if printing else 9)
     font = _font(14)
     from vessel_sheet import orient_head_names
-    g = orient_head_names(deepcopy(g))
+    g = migrate_head_angles(orient_head_names(deepcopy(g)))
     horizontal = g['orientation'] == 'horizontal'
     cut = (g.get('views') or [{}])[0].get('cut_angle_deg', 0)
     parts = {p['id']: p for p in g['parts']}
@@ -241,7 +260,7 @@ def render_v2(g: dict, width: int, height: int, *, detail: str | None = None, la
         if not horizontal and detail is None and parts[id]['kind']=='shell':title=title.replace('Обечайка','Об.');at=(5,(r[1]+r[3])/2)
         d.text(at,title,font=_font(10 if parts[id]['kind']=='shell' else 14),fill='black')
         if detail and parts[id]['kind'] in ('head','cover'):
-            modern=any(e.get('placement',{}).get('angle_convention')=='visio-head-2026' for e in g['elements']+g['control_points'] if e.get('parent_id',e.get('owner_id'))==id)
+            modern=all(e.get('placement',{}).get('angle_convention')!='legacy' for e in g['elements']+g['control_points'] if e.get('parent_id',e.get('owner_id'))==id)
             side=parts[id].get('side');labels=['90°','180°' if side=='A' else '0°','270°','0°' if side=='A' else '180°'] if modern else ['0°','90°','180°','270°']
             cx=(r[0]+r[2])/2;cy=(r[1]+r[3])/2
             for label,at in zip(labels,[(cx,r[1]-18),(r[2]+4,cy),(cx,r[3]-18),(r[0]-35,cy)]):d.text(at,label,font=_font(11),fill='black')

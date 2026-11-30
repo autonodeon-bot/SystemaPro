@@ -9,12 +9,13 @@
 **/.DS_Store
 **/node_modules
 **/dist
-!dist
 **/build
 **/__pycache__
 **/*.pyc
 # Flutter/мобильное приложение не нужно ни frontend, ни backend образу
 mobile
+mobile/build
+# APK отдаётся отдельным Docker volume и не должен попадать в build context
 mobile-apk
 # Документация/markdown в рантайме не нужны
 *.md
@@ -41,6 +42,29 @@ coverage
 tools/flutter
 tools/libreoffice
 tools/*.msi
+# Исторические развёртывания, миграции и старые APK не нужны образам
+frontend
+frontend-dist
+dist
+dist-*
+nginx/html
+public/mobile
+public/mobile-apk
+deployments
+migration-*
+dependency-*
+**/*-backup-*
+**/*-stage-*
+**/*.apk
+**/*.aab
+**/*.ipa
+**/*.tar
+**/*.tar.gz
+**/*.tgz
+**/*.zip
+**/*.7z
+**/*.pdf
+**/*.bak
 docs
 tmp
 output

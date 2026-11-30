@@ -4,6 +4,7 @@ import '../models/vessel_geometry.dart';
 import '../models/vessel_editor_tools.dart';
 import '../models/vessel_annotations.dart';
 import '../models/vessel_checklist.dart';
+import '../services/vessel_performance_telemetry.dart';
 import 'vessel_elements_editor.dart';
 
 Size vesselSheetSize(VesselGeometry model) =>
@@ -401,6 +402,7 @@ class VesselDrawingPainter extends CustomPainter {
 
   @override
   void paint(Canvas c, Size size) {
+    final stopwatch = Stopwatch()..start();
     c.drawRect(Offset.zero & size, Paint()..color = Colors.white);
     final m = layout.model;
     text(
@@ -424,29 +426,14 @@ class VesselDrawingPainter extends CustomPainter {
         c.drawRect(r, ink);
       } else {
         c.drawOval(r, ink);
-        final mirrored = layout.exteriorB && p['side'] == 'B';
         if (layout.detail != null) {
-          final modern = [...m.elements, ...m.points].any((e) =>
-              (e['parent_id'] ?? e['owner_id']) == p['id'] &&
-              e['placement']?['angle_convention'] == 'visio-head-2026');
           final side = p['side'];
-          final values = modern
-              ? [
-                  '90°',
-                  side == 'A' ? '180°' : '0°',
-                  '270°',
-                  side == 'A' ? '0°' : '180°'
-                ]
-              : [
-                  '0°',
-                  mirrored ? '270°' : '90°',
-                  '180°',
-                  mirrored ? '90°' : '270°'
-                ];
+          const values = ['90°', '180°', '270°', '0°'];
+          final labels = side == 'A' ? values : ['90°', '0°', '270°', '180°'];
           for (var i = 0; i < 4; i++) {
             text(
                 c,
-                values[i],
+                labels[i],
                 [
                   Offset(r.center.dx, r.top - 16),
                   Offset(r.right + 3, r.center.dy),
@@ -773,6 +760,9 @@ class VesselDrawingPainter extends CustomPainter {
         'План контроля. Результаты — в таблицах протоколов. Размеры сверить с источником.',
         Offset(20, size.height - 24),
         size: 11);
+    stopwatch.stop();
+    VesselPerformanceTelemetry.record('render.paint', stopwatch.elapsed,
+        count: layout.marks.length);
   }
 
   @override

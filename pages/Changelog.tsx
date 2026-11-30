@@ -3,6 +3,7 @@ import { Sparkles, CheckCircle, AlertCircle, Plus, Bug, Settings, ChevronDown, C
 
 interface Version {
   version: string;
+  build?: string;
   date: string;
   type: 'major' | 'minor' | 'patch';
   changes: {
@@ -11,9 +12,24 @@ interface Version {
   }[];
 }
 
+const versionKey = (version: Version) =>
+  version.build == null ? version.version : `${version.version}+${version.build}`;
+
 const Changelog = () => {
   /** Единственный источник для карточки «Версия системы» и списка ниже */
   const versions: Version[] = [
+    { version: '3.8.0', build: '90', date: '30.11.2026', type: 'minor', changes: [
+      { type: 'added', description: 'Проверка схемы отделяет ошибки геометрии от предупреждений; ошибки блокируют применение, предупреждения требуют подтверждения.' },
+      { type: 'fixed', description: 'Перед применением черновик сверяется с серверной ревизией: независимые изменения объединяются, конфликты одной детали разрешаются выбором версии.' },
+      { type: 'improved', description: 'Быстрые свойства, поиск по группе и статусу, выбор всех найденных объектов и общие действия для больших схем.' },
+      { type: 'added', description: 'PDF-предпросмотр схемы с картой контроля, видами деталей и замечаниями проверки; локальная телеметрия производительности без передачи геометрии.' },
+      { type: 'added', description: 'Реальные Android UI-тесты конструктора на телефоне и планшете: добавление элемента, быстрые действия, поиск, множественный выбор, проверка, предпросмотр и применение. APK 3.8.0+90.' },
+    ] },
+    { version: '3.7.46', date: '28.11.2026', type: 'patch', changes: [
+      { type: 'fixed', description: 'Сохранённая DRAFT-схема сосуда открывается на редактирование из карточки обследования.' },
+      { type: 'fixed', description: 'Единый отсчёт Visio на днищах: A — 0° слева, B — 0° справа; старые координаты мигрируют без перемещения.' },
+      { type: 'fixed', description: 'Точки УЗТ располагаются на перпендикулярных диаметрах и смещаются влево или вправо от штуцеров и люков; измеренные точки сохраняют положение. APK 3.7.46+89.' },
+    ] },
     { version: '3.7.45', date: '21.11.2026', type: 'minor', changes: [
       { type: 'added', description: 'Интерактивный веб-конструктор: перенос объектов, сетка и привязки, слои, линейка, фокус, выравнивание, отражение, поворот, дублирование, копирование свойств и выноски.' },
       { type: 'added', description: 'Веб и Android: множественный выбор, группы, личная библиотека узлов, редактируемые размерные линии и постоянная история версий. Результаты контроля остаются связаны со своими ID.' },
@@ -1212,7 +1228,7 @@ const Changelog = () => {
     },
   ];
 
-  const [expandedVersions, setExpandedVersions] = useState<Set<string>>(new Set([versions[0]?.version || '']));
+  const [expandedVersions, setExpandedVersions] = useState<Set<string>>(new Set([versions[0] ? versionKey(versions[0]) : '']));
 
   const toggleVersion = (version: string) => {
     setExpandedVersions((prev) => {
@@ -1282,7 +1298,7 @@ const Changelog = () => {
         <div className="mb-6 p-4 bg-app-deep rounded-lg border border-app-line">
           <h2 className="text-xl font-bold text-app-text mb-2">Версия системы</h2>
           <p className="text-2xl font-bold text-accent">
-            {latest.version} ({latest.date})
+            {latest.version}{latest.build != null ? `+${latest.build}` : ''} ({latest.date})
           </p>
           <p className="text-sm text-app-text3 mt-1">Текущая версия платформы</p>
         </div>
@@ -1292,14 +1308,14 @@ const Changelog = () => {
 
         <div className="space-y-4">
           {versions.map((version, index) => {
-            const isExpanded = expandedVersions.has(version.version);
+            const isExpanded = expandedVersions.has(versionKey(version));
             return (
               <div
                 key={index}
                 className="bg-app-deep rounded-lg border border-app-line hover:border-accent/50 transition-colors overflow-hidden"
               >
                 <button
-                  onClick={() => toggleVersion(version.version)}
+                  onClick={() => toggleVersion(versionKey(version))}
                   className="w-full flex items-center justify-between p-6 hover:bg-app-panel/50 transition-colors text-left"
                 >
                   <div className="flex items-center gap-3">
@@ -1311,7 +1327,7 @@ const Changelog = () => {
                       )}
                     </div>
                     <div className="flex items-center gap-3">
-                      <h2 className="text-2xl font-bold text-app-text">Версия {version.version}</h2>
+                      <h2 className="text-2xl font-bold text-app-text">Версия {version.version}{version.build != null ? `+${version.build}` : ''}</h2>
                       <span
                         className={`px-3 py-1 rounded-full text-xs font-semibold border ${getVersionBadgeColor(
                           version.type

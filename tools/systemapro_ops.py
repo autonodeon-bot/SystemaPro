@@ -31,13 +31,13 @@ def run(args,**kwargs):
         detail=(error.stderr or b'').decode(errors='replace')
         detail=__import__('re').sub(r'(password=)[^\s]+',r'\1[redacted]',detail,flags=__import__('re').I)
         path=STATE/'private-last-error.txt';path.parent.mkdir(parents=True,exist_ok=True)
-        path.write_text(detail);path.chmod(0o600)
+        path.write_text(detail,encoding='utf-8');path.chmod(0o600)
         raise
 def atomic(path,data):
     path.parent.mkdir(parents=True,exist_ok=True)
     temporary=path.with_suffix('.tmp-'+uuid.uuid4().hex)
-    temporary.write_text(json.dumps(data,ensure_ascii=False,indent=2));temporary.chmod(0o600);temporary.replace(path)
-def load(path):return json.loads(path.read_text()) if path.is_file() else {}
+    temporary.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8');temporary.chmod(0o600);temporary.replace(path)
+def load(path):return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
 def alert(kind,message,severity='error'):
     ident=uuid.uuid4().hex
     atomic(STATE/'alerts'/(ident+'.json'),{'id':ident,'type':'operations','title':kind,'message':message,'severity':severity,'created_at':now()})

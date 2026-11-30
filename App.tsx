@@ -176,7 +176,11 @@ const Layout: React.FC = () => {
               ...(user?.role !== 'client' ? [['/instrument-registry',Gauge],['/defect-statement',AlertTriangle]] : []),
               ...(['admin','chief_operator','operator'].includes(user?.role || '') ? [['/verifications',CheckCircle2],['/opo-registry',Shield]] : []),
               ...(['admin','chief_operator'].includes(user?.role || '') ? [['/inspections-trash',Trash2]] : [])]},
-            {name:'Инструменты',icon:Wrench,items:['admin','chief_operator','operator'].includes(user?.role || '') ? [['/protocol-constructor',Layers],['/drawing-templates',ImageIcon],['/vessel-scheme-constructor',PenTool],['/diagnostic-menu',Network],['/inspection-object-templates',ListChecks]] : []},
+            {name:'Инструменты',icon:Wrench,items:[
+              ...(['admin','chief_operator','operator'].includes(user?.role || '') ? [['/protocol-constructor',Layers],['/drawing-templates',ImageIcon]] : []),
+              ...(user?.role !== 'client' ? [['/vessel-scheme-constructor',PenTool]] : []),
+              ...(['admin','chief_operator','operator'].includes(user?.role || '') ? [['/diagnostic-menu',Network],['/inspection-object-templates',ListChecks]] : []),
+            ]},
             {name:'Управление',icon:Users,items:[
               ...(['admin','chief_operator'].includes(user?.role || '') ? [['/billing',Wallet]] : []),
               ...(user?.role === 'admin' ? [['/projects',FolderKanban],['/admin',Shield],['/users',Users],['/report-templates',FileText],['/report-org-settings',FileText],['/enterprise-cards',Building2],['/pipeline-map',Map]] : [])]},

@@ -525,8 +525,7 @@ class SyncService {
             }
             final verificationEquipmentIds =
                 inspectionData['verification_equipment_ids'] as List<dynamic>?;
-            if (inspectionId != null &&
-                verificationEquipmentIds != null &&
+            if (verificationEquipmentIds != null &&
                 verificationEquipmentIds.isNotEmpty) {
               try {
                 final equipmentIds = verificationEquipmentIds
