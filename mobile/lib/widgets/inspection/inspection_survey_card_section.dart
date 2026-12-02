@@ -547,6 +547,12 @@ class InspectionSurveyCardSection extends StatelessWidget {
               style:
                   TextStyle(color: AppColors.mutedText(context), fontSize: 14)),
           const SizedBox(height: 8),
+          if (!isFactoryPlate && image != null && onOpenSchemeConstructor != null)
+            OutlinedButton.icon(
+              onPressed: onOpenSchemeConstructor,
+              icon: const Icon(Icons.architecture),
+              label: const Text('Редактировать чертёж'),
+            ),
           if (image != null)
             GestureDetector(
               onTap: () {

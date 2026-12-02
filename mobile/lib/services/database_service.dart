@@ -704,6 +704,30 @@ class DatabaseService {
     );
   }
 
+  /// Keep an edit made while the conflict dialog was open.
+  static Future<void> confirmInspectionRevision(
+      Map<String, dynamic> reviewed, Map<String, dynamic> server,
+      {Map<String, dynamic>? geometry}) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query('pending_inspections',
+          where: 'id = ? AND status = ?', whereArgs: [reviewed['id'], 'pending']);
+      if (rows.isEmpty) throw StateError('Очередь уже изменилась');
+      final item = jsonDecode(rows.single['data'] as String) as Map;
+      if (item['timestamp'] != reviewed['timestamp'] ||
+          item['source_revision'] != reviewed['source_revision']) {
+        throw StateError('Обследование изменилось. Сравните версии ещё раз.');
+      }
+      item['inspection_id'] = server['id'];
+      item['source_revision'] = server['revision'];
+      item['timestamp'] = DateTime.now().toUtc().toIso8601String();
+      if (geometry != null) item['data']['base_vessel_scheme']['geometry'] = geometry;
+      item.remove('sync_error');
+      await txn.update('pending_inspections', {'data': jsonEncode(item)},
+          where: 'id = ?', whereArgs: [reviewed['id']]);
+    });
+  }
+
   static Future<void> recordInspectionSyncError(
       Map<String, dynamic> uploaded, String message) async {
     final db = await database;

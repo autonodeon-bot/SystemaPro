@@ -44,6 +44,18 @@ void main() {
       expect(manifest['checksums'][file.name], sha256.convert(file.content as List<int>).toString());
     }
   });
+  test('existing server attachment survives an edited checklist upload', () async {
+    const remote = '/uploads/questionnaire_documents/id/plate.png';
+    final zip = await InspectionArchiveService.buildArchive(inspectionData: {
+      'inspection_id': 'same-inspection', 'source_revision': 'original',
+      'data': <String, dynamic>{'factory_plate_photo': remote},
+    });
+    final archive = ZipDecoder().decodeBytes(await File(zip).readAsBytes());
+    final payload = jsonDecode(utf8.decode(archive.findFile('checklist.json')!.content as List<int>));
+    expect(payload['data']['factory_plate_photo'], remote);
+    expect(payload['inspection_id'], 'same-inspection');
+    expect(payload['source_revision'], 'original');
+  });
   test('missing local attachment blocks upload', () async {
     await expectLater(InspectionArchiveService.buildArchive(inspectionData: {
       'data': <String, dynamic>{}, 'document_files': {'1': '${directory.path}/lost.pdf'},

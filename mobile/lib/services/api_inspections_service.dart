@@ -1,5 +1,13 @@
 part of 'api_service.dart';
 
+class InspectionUploadRejected implements Exception {
+  final int status;
+  final String message;
+  const InspectionUploadRejected(this.status, this.message);
+  @override
+  String toString() => 'Сервер вернул $status: $message';
+}
+
 mixin ApiInspectionsMixin on ApiServiceBase {
   Future<Map<String, dynamic>> submitInspection({
     required String equipmentId,
@@ -124,10 +132,16 @@ mixin ApiInspectionsMixin on ApiServiceBase {
       dynamic detail = data is Map ? data['detail'] : null;
       if (detail == null) {
         detail = e.message ?? 'Ошибка сети или сервера';
+      } else if (detail is Map && detail['message'] != null) {
+        detail = detail['message'];
       } else if (detail is List) {
         detail = detail.map((x) => x.toString()).join('; ');
       } else {
         detail = detail.toString();
+      }
+      if (statusCode != null && statusCode >= 400 && statusCode < 500 &&
+          statusCode != 408 && statusCode != 429) {
+        throw InspectionUploadRejected(statusCode, detail.toString());
       }
       final msg = statusCode != null
           ? 'Сервер вернул $statusCode: $detail'

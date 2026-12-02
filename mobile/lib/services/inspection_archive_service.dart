@@ -31,6 +31,7 @@ class InspectionArchiveService {
       if (filePath.startsWith('http://') ||
           filePath.startsWith('https://') ||
           filePath.startsWith('/api/') ||
+          filePath.startsWith('/uploads/') ||
           filePath.startsWith('/app/')) return;
       if (!f.existsSync())
         throw Exception(

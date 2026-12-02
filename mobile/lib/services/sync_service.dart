@@ -443,6 +443,10 @@ class SyncService {
 
       final prefs = await SharedPreferences.getInstance();
 
+      // Signed inspections may depend on the protocol for their assignment.
+      final standaloneFailed = await _syncPendingStandaloneProtocols(result);
+      await DatabaseService.replacePendingStandaloneProtocols(standaloneFailed);
+
       if (pendingInspections.isNotEmpty) {
         final failedInspections = <Map<String, dynamic>>[];
         final successfulInspections = <Map<String, dynamic>>[];
@@ -564,9 +568,6 @@ class SyncService {
         // Each accepted revision has already been acknowledged, before follow-up requests.
       }
 
-      final standaloneFailed = await _syncPendingStandaloneProtocols(result);
-      await DatabaseService.replacePendingStandaloneProtocols(standaloneFailed);
-
       final questionnaireFailed = await _syncPendingQuestionnaires(result);
       await DatabaseService.replacePendingQuestionnaires(questionnaireFailed);
 
@@ -645,6 +646,8 @@ class SyncService {
             );
           },
         );
+      } on InspectionUploadRejected {
+        rethrow;
       } catch (e) {
         lastError = e;
         if (attempt < _uploadArchiveRetryCount) {

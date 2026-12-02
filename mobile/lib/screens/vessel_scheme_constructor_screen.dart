@@ -96,6 +96,10 @@ class _VesselSchemeConstructorScreenState
       _orientation = 'horizontal';
     }
     final initial = widget.initialGeometry;
+    if (initial?['schema_version'] == 2) {
+      _orientation = initial?['orientation'] == 'horizontal' ? 'horizontal' : 'vertical';
+      return;
+    }
     if (initial != null) {
       _restoreGeometry(initial);
     }
@@ -377,12 +381,13 @@ class _VesselSchemeConstructorScreenState
 
   @override
   Widget build(BuildContext context) {
-    if (!_loadingKinds && _isVesselFamily && _step > 0) {
+    final saved = widget.initialGeometry;
+    if (saved?['schema_version'] == 2 || (!_loadingKinds && _isVesselFamily && _step > 0)) {
       return VesselConstructorV2Screen(
         initialGeometry: widget.initialGeometry,
         orientation: _orientation,
-        equipmentKind: _selected!.code,
-        formId: _selected!.formId,
+        equipmentKind: saved?['equipment_kind']?.toString() ?? _selected?.code ?? widget.initialEquipmentKind ?? 'vessel',
+        formId: saved?['form_id']?.toString() ?? _selected?.formId ?? widget.initialFormId,
         draftKey: widget.draftKey ??
             'vessel_constructor_${widget.initialGeometry?['model_id'] ?? 'new'}',
         measuredPointIds: widget.measuredPointIds,

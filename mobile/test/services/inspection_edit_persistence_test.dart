@@ -19,6 +19,23 @@ void main() {
   });
   tearDown(() async => DatabaseService.resetForTest());
 
+  test('a reviewed conflict keeps the edit and rejects a stale confirmation', () async {
+    final queued = <String, dynamic>{
+      'id': 'queued', 'equipment_id': 'eq', 'timestamp': 'original',
+      'inspection_id': 'inspection', 'source_revision': 'old',
+      'sync_error': '409', 'data': {'conclusion': 'Изменено на телефоне'}
+    };
+    final server = {'id': 'inspection', 'revision': 'reviewed'};
+    await DatabaseService.enqueueInspection(queued);
+    await DatabaseService.confirmInspectionRevision(queued, server);
+    final next = (await SyncService().getPendingInspections()).single;
+    expect(next['source_revision'], 'reviewed');
+    expect(next['sync_error'], isNull);
+    expect(next['data'], queued['data']);
+    await expectLater(DatabaseService.confirmInspectionRevision(queued, server),
+        throwsStateError);
+  });
+
   test(
       'edits of two inspections of the same vessel retain separate queue records',
       () async {

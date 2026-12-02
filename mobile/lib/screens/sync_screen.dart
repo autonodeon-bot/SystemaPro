@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'package:uuid/uuid.dart';
+import '../services/database_service.dart';
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
@@ -146,6 +149,62 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     }
 
     return missing;
+  }
+
+  Future<void> _compareEdit(Map<String, dynamic> item) async {
+    try {
+      final equipment = item['equipment_id'] as String;
+      final local = Map<String, dynamic>.from(item['data'] as Map);
+      final records = await _apiService.getInspections(equipment);
+      final matches = records.where((r) {
+        if (r['equipment_id'] != equipment || r['is_archived'] == true) return false;
+        if (item['inspection_id'] != null) return r['id'] == item['inspection_id'];
+        return item['assignment_id'] != null && r['assignment_id'] == item['assignment_id'] &&
+            r['data']?['report_form_id'] == local['report_form_id'];
+      }).toList();
+      if (matches.length != 1 || matches.single['revision'] == null) {
+        throw StateError('Не удалось однозначно определить серверное обследование. Правки сохранены в очереди.');
+      }
+      final record = matches.single;
+      if (!{'SIGNED', 'DRAFT'}.contains(record['status'])) {
+        throw StateError('Статус обследования запрещает перезапись. Правки сохранены в очереди.');
+      }
+      final remote = Map<String, dynamic>.from(record['data'] as Map);
+      final differences = {...local.keys, ...remote.keys}.where((key) =>
+          jsonEncode(local[key]) != jsonEncode(remote[key])).toList()..sort();
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Сравнить обследования'),
+        content: SizedBox(width: 440, child: ListView(shrinkWrap: true, children: [
+          Text('Объект: ${record['equipment_name'] ?? equipment}. Статус: ${record['status']} → ${item['status']}. При отправке поля будут заменены версией с телефона.'),
+          for (final key in differences) ExpansionTile(title: Text(key), children: [
+            SelectableText('На сервере: ${jsonEncode(remote[key])}\nНа телефоне: ${jsonEncode(local[key])}'),
+          ]),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Использовать правки телефона')),
+        ],
+      ));
+      if (confirmed != true || !mounted) return;
+      Map<String, dynamic>? geometry;
+      final drawing = local['base_vessel_scheme']?['geometry'];
+      final base = remote['base_vessel_scheme']?['geometry'];
+      if (drawing is Map && base is Map && base['schema_version'] == 2 &&
+          drawing['model_id'] == base['model_id'] && base['revision'] is int &&
+          drawing['revision'] is int && jsonEncode(drawing) != jsonEncode(base)) {
+        geometry = Map<String, dynamic>.from(drawing);
+        geometry['operation_id'] = const Uuid().v4();
+        geometry['base_revision'] = base['revision'];
+        geometry['revision'] = (drawing['revision'] as int) > (base['revision'] as int)
+            ? drawing['revision'] : (base['revision'] as int) + 1;
+      }
+      await DatabaseService.confirmInspectionRevision(item, record, geometry: geometry);
+      await _loadData();
+      if (mounted) await _syncNow();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    }
   }
 
   Future<void> _syncNow() async {
@@ -338,13 +397,18 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                 final data = item['data'] is Map ? item['data'] as Map : const {};
                 final error = item['sync_error']?.toString();
                 return ListTile(
+                  trailing: error?.contains('409') == true
+                      ? IconButton(icon: const Icon(Icons.compare_arrows),
+                          tooltip: 'Сравнить версии', onPressed: _isSyncing ? null : () => _compareEdit(item))
+                      : null,
                   leading: Icon(error == null ? Icons.schedule : Icons.error_outline),
                   title: Text('${data['vessel_name'] ?? item['equipment_id'] ?? 'Обследование'}'),
                   subtitle: Text([
                     '${item['status'] ?? 'DRAFT'} · ${data['report_form_id'] ?? ''}',
                     if (error != null) 'Ошибка: $error',
                     if (item['sync_attempts'] != null) 'Попыток отправки: ${item['sync_attempts']}',
-                    if (error != null) 'Кнопка синхронизации повторит отправку.',
+                    if (error?.contains('409') == true) 'Откройте сравнение версий справа.',
+                    if (error != null && !error.contains('409')) 'После исправления повторите синхронизацию.',
                   ].join('\n')),
                 );
               }).toList(),

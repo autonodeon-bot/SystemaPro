@@ -371,7 +371,11 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
           final doc = 'vessel_detail_$partId';
           _documentFiles[doc] = file.path;
           for (final view in raw!['views'] as List) {
-            if (view['part_id'] == partId) view['image_path'] = file.path;
+            if (view['part_id'] == partId ||
+                (view['kind'] == 'part_detail' &&
+                 (view['part_ids'] as List?)?.firstOrNull == partId)) {
+              view['image_path'] = file.path;
+            }
           }
         }
       }
@@ -1268,7 +1272,8 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
               data = Map<String, dynamic>.from(cd);
               pending = {
                 'data': data,
-                'source_revision': draft['source_revision'],
+                'inspection_id': draft['inspection_id'] ?? pending?['inspection_id'],
+                'source_revision': draft['source_revision'] ?? pending?['source_revision'],
                 'verification_equipment_ids': data['additional_data'] is Map
                     ? (data['additional_data']
                         as Map)['verification_equipment_ids']
@@ -2166,7 +2171,7 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
                   match = record;
                   break;
                 }
-                if (widget.assignmentId != null &&
+                if (_inspectionId == null && widget.assignmentId != null &&
                     (record['assignment_id'] ??
                                 record['data']?['assignment_id'])
                             ?.toString() ==
