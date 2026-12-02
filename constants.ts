@@ -354,8 +354,8 @@ export const ASSIGNMENT_TYPE_SELECT_OPTIONS: { value: string; label: string }[] 
 ];
 
 // Версия мобильного APK, который реально лежит по MOBILE_APK_URL
-export const MOBILE_APP_VERSION = '3.8.1';
-export const MOBILE_APP_BUILD = '91';
+export const MOBILE_APP_VERSION = '3.8.2';
+export const MOBILE_APP_BUILD = '92';
 
 /** URL скачивания мобильного APK. В dev можно задать VITE_MOBILE_APK_URL в .env */
 export const MOBILE_APK_URL =

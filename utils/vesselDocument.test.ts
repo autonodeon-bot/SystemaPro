@@ -62,6 +62,13 @@ describe('vessel shared contract', () => {
     pointTemplate(g, shell, 12); expect(g.control_points.map(p => p.id)).toEqual(ids);
     expect(g.control_points.filter(p => !p.archived)).toHaveLength(12);
   });
+  it('lays six cover points left to right between the fittings', () => {
+    const g = newVessel(), shell = g.parts.find(p => p.kind === 'shell')!;
+    const cover = applyLibrary(g, 'cover', shell);
+    const points = g.control_points.filter(p => p.owner_id === cover);
+    expect(points.map(p => [p.placement.u, p.placement.v])).toEqual(
+      Array.from({ length: 6 }, (_, i) => [(i + 1) / 7, .5]));
+  });
   it('lays head points on two perpendicular diameters with the Visio convention', () => {
     const g = newVessel(), head = g.parts.find(p => p.side === 'A')!;
     head.dimensions = { diameter_mm: 2000 };

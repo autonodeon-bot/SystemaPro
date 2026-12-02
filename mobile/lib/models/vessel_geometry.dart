@@ -604,6 +604,9 @@ class VesselGeometry {
         : nozzle && count <= 4
             ? cardinal.take(count).map((p) => {'u': p[0], 'v': p[1]}).toList()
             : [...axis((count / 2).ceil(), false), ...axis(count ~/ 2, true)];
+    if (owner['kind'] == 'cover' && count == 6) {
+      slots = List.generate(count, (i) => {'u': (i + 1) / (count + 1), 'v': .5});
+    }
     if (disk) {
       final ownerDiameter =
           (owner['dimensions']?['diameter_mm'] as num?)?.toDouble() ?? 1000;

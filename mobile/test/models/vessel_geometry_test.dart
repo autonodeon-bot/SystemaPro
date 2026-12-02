@@ -9,6 +9,21 @@ import 'package:flutter/widgets.dart';
 import 'package:es_td_ngo_mobile/models/vessel_checklist.dart';
 
 void main() {
+  test('six manway cover points lie along its horizontal diameter', () {
+    final g = VesselGeometry.create();
+    final cover = g.applyLibrary('cover', g.shells.first['id']);
+    final points = g.points.where((p) => p['owner_id'] == cover).toList();
+    expect(points, hasLength(6));
+    for (var i = 0; i < points.length; i++) {
+      expect(g.position(points[i]).y, .5);
+      expect(g.position(points[i]).x, closeTo((i + 1) / 7, .000001));
+    }
+    final fixed = points.first;
+    fixed['placement']['v'] = .3;
+    g.setPointTemplate(cover, 6, preservePointIds: {fixed['id']});
+    expect(g.position(fixed).y, .3);
+  });
+
   test('orientation renames heads and preserves IDs and physical positions',
       () {
     final g = VesselGeometry.create();

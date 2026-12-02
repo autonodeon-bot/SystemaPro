@@ -89,7 +89,9 @@ export function pointTemplate(g: VesselDocument, owner: Entity, count: number, p
     ? Array.from({ length: count }, (_, i) => ({ u: (Math.floor(i / 4) + 1) / (Math.ceil(count / 4) + 1), v: (i % 4) / 4 }))
     : nozzle && count <= 4
       ? cardinal.slice(0, count).map(([u, v]) => ({ u, v }))
-      : avoidDiskElements(g, owner, diameterSlots(count));
+      : avoidDiskElements(g, owner, owner.kind === 'cover' && count === 6
+          ? Array.from({ length: count }, (_, i) => ({ u: (i + 1) / (count + 1), v: .5 }))
+          : diameterSlots(count));
   existing.forEach((p, i) => {
     p.archived = i >= count;
     if (p.archived) return;
