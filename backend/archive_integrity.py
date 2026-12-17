@@ -35,10 +35,15 @@ def verify_inspection_archive(archive):
             if hashlib.sha256(archive.read(name)).hexdigest() != expected_hash:
                 raise ValueError(f"Повреждено вложение: {name}")
     return manifest
-def archive_upload_identity(archive, owner):
+
+
+def archive_upload_identity(archive, owner, *, attachments=None):
     """Stable across ZIP container timestamps; distinct for another owner or revision."""
     parts = [(item.filename, hashlib.sha256(archive.read(item)).hexdigest())
              for item in archive.infolist() if not item.is_dir()]
+    if attachments is not None:
+        attachments.update((name, digest) for name, digest in parts
+                           if name not in {'manifest.json', 'checklist.json'})
     digest = hashlib.sha256(repr(sorted(parts)).encode('utf-8')).hexdigest()
     return uuid.uuid5(uuid.NAMESPACE_URL, f'systemapro-upload:{owner}:{digest}')
 

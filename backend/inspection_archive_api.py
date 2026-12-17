@@ -22,6 +22,7 @@ from inspection_utils import create_ndt_methods_from_mobile, update_equipment_at
 from standalone_protocols_api import assert_mandatory_standalone_protocol_uploaded
 from auth import verify_token
 from archive_integrity import verify_inspection_archive, archive_upload_identity, archive_document_identity
+import inspection_sync_guard as sync_guard
 from inspection_edit_guard import assert_mobile_edit_allowed, inspection_revision
 import mimetypes
 from typing import Optional
@@ -90,7 +91,8 @@ async def upload_inspection_archive(
             with zipfile.ZipFile(zip_path, "r") as zf:
                 try:
                     verify_inspection_archive(zf)
-                    upload_id = archive_upload_identity(zf, created_by_id)
+                    attachments = {}
+                    legacy_id = archive_upload_identity(zf, created_by_id, attachments=attachments)
                 except (ValueError, zipfile.BadZipFile) as exc:
                     raise HTTPException(status_code=400, detail=str(exc)) from exc
                 zf.extractall(tmpdir)
@@ -103,6 +105,9 @@ async def upload_inspection_archive(
                 manifest = _json.load(f)
             with open(checklist_path, "r", encoding="utf-8") as f:
                 checklist_payload = _json.load(f)
+            if not isinstance(checklist_payload, dict):
+                raise HTTPException(400, 'Не удалось прочитать данные обследования')
+            assignment_id_parsed = sync_guard.assignment_id(checklist_payload, manifest)
             data_raw = checklist_payload.get("data") or {}
             if not isinstance(data_raw, dict):
                 data_raw = {}
@@ -116,82 +121,55 @@ async def upload_inspection_archive(
                 "conclusion": checklist_payload.get("conclusion") or manifest.get("conclusion"),
                 "status": checklist_payload.get("status") or manifest.get("status", "DRAFT"),
                 "date_performed": checklist_payload.get("date_performed") or manifest.get("date_performed"),
-                "assignment_id": checklist_payload.get("assignment_id") or manifest.get("assignment_id"),
+                "assignment_id": str(assignment_id_parsed) if assignment_id_parsed else None,
                 "verification_equipment_ids": checklist_payload.get("verification_equipment_ids") or manifest.get("verification_equipment_ids") or [],
             }
             _validate_create_inspection(inspection_data)
             from vessel_snapshot_guard import guard_vessel_update
-            inspection_data['data'] = guard_vessel_update({}, inspection_data['data'])
             equipment_id = uuid_lib.UUID(str(inspection_data["equipment_id"]))
             from equipment_crud_api import _authorize_equipment_write
-            await _authorize_equipment_write(db, username, str(equipment_id))
-            # Serialize retries in PostgreSQL until the complete archive transaction commits.
-            lock_key = int.from_bytes(upload_id.bytes[:8], 'big', signed=True)
-            await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': lock_key})
-            existing = await db.get(Inspection, upload_id)
-            if existing is not None:
-                if existing.is_deleted or existing.is_archived:
-                    raise HTTPException(409, 'Обследование находится в архиве. Откройте актуальную версию задания; локальные данные сохранены')
-                response = {'id': str(existing.id), 'equipment_id': str(existing.equipment_id),
-                    'questionnaire_id': str(existing.questionnaire_id) if existing.questionnaire_id else None,
-                    'status': 'already_received',
-                    'date_performed': existing.date_performed.isoformat() if existing.date_performed else None,
-                    'revision': inspection_revision(existing)}
-                await db.rollback()
-                return response
+            user = await _authorize_equipment_write(db, username, str(equipment_id))
+            task = await sync_guard.lock_assignment(db, assignment_id_parsed, equipment_id, user)
+            source_id = checklist_payload.get("inspection_id") or manifest.get("inspection_id")
+            source_revision = checklist_payload.get('source_revision') or manifest.get('source_revision')
+            client_document_id = checklist_payload.get('client_document_id') or manifest.get('client_document_id')
+            upload_id = sync_guard.receipt_id(created_by_id, {
+                **inspection_data, 'inspection_id': source_id, 'source_revision': source_revision,
+                'client_document_id': client_document_id,
+            }, attachments)
+            previous_result = await sync_guard.replay(
+                db, upload_id, created_by_id, equipment_id, assignment_id_parsed, legacy_key=legacy_id)
+            if previous_result:
+                return previous_result
+            inspection_data['data'] = guard_vessel_update({}, inspection_data['data'])
             target = None
             previous_questionnaire_id = None
-            source_id = checklist_payload.get("inspection_id") or manifest.get("inspection_id")
-            client_document_id = checklist_payload.get('client_document_id') or manifest.get('client_document_id')
-            document_id = archive_document_identity(client_document_id, created_by_id) if client_document_id else upload_id
+            document_id = archive_document_identity(client_document_id, created_by_id) if client_document_id else legacy_id
+            if not source_id and client_document_id:
+                await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {
+                    'key': int.from_bytes(document_id.bytes[:8], 'big', signed=True)})
+                if await db.get(Inspection, document_id) is not None:
+                    source_id = str(document_id)
             if not source_id:
-                # Old clients must reopen the existing assignment record before
-                # replacing its full data, rather than creating autosave copies.
-                aid = inspection_data.get('assignment_id')
-                if aid:
-                    form = data_clean.get('report_form_id') or ''
-                    scope_id = uuid_lib.uuid5(uuid_lib.NAMESPACE_URL, f'{created_by_id}:{equipment_id}:{aid}:{form}')
-                    await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {
-                        'key': int.from_bytes(scope_id.bytes[:8], 'big', signed=True)})
-                    known = (await db.execute(select(Inspection.id).where(
-                        Inspection.assignment_id == uuid_lib.UUID(str(aid)),
-                        Inspection.equipment_id == equipment_id,
-                        Inspection.created_by == created_by_id,
-                        Inspection.is_deleted == False, Inspection.is_archived == False,
-                        Inspection.data['report_form_id'].astext == form,
-                    ).limit(1))).scalar_one_or_none()
-                    if known is not None and known != document_id:
-                        raise HTTPException(409, 'Обследование этого задания уже сохранено. Обновите приложение и откройте задание повторно: данные на сервере сохранены')
-                if client_document_id:
-                    await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {
-                        'key': int.from_bytes(document_id.bytes[:8], 'big', signed=True)})
-                    if await db.get(Inspection, document_id) is not None:
-                        source_id = str(document_id)
-            if source_id:
+                await sync_guard.prevent_second_create(db, task, data_clean)
+            else:
                 target_id = uuid_lib.UUID(str(source_id))
                 await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {
                     'key': int.from_bytes(target_id.bytes[:8], 'big', signed=True)})
-                receipt = await db.get(AuditLog, upload_id)
-                if receipt is not None and receipt.entity_id == target_id:
-                    received = await db.get(Inspection, target_id)
-                    if received is None or received.is_deleted or received.is_archived or received.equipment_id != equipment_id:
-                        raise HTTPException(409, 'Обследование после загрузки удалено или недоступно; локальный черновик сохранён')
-                    revision = inspection_revision(received)
-                    await db.rollback()
-                    return {'id': str(target_id), 'status': 'already_received', 'revision': revision}
                 target = (await db.execute(select(Inspection).where(Inspection.id == target_id).with_for_update())).scalar_one_or_none()
-                assert_mobile_edit_allowed(target, equipment_id, u if created_by_id else None,
-                    checklist_payload.get('source_revision') or manifest.get('source_revision'))
+                if target is not None and assignment_id_parsed and target.assignment_id != assignment_id_parsed:
+                    raise HTTPException(409, 'Обследование относится к другому заданию')
+                assert_mobile_edit_allowed(target, equipment_id, user, source_revision)
                 signed = (await db.execute(select(Report.id).where(Report.inspection_id == target_id, Report.is_signed == True).limit(1))).first()
                 if signed:
                     raise HTTPException(409, 'Обследование с подписанными отчётами нельзя перезаписывать')
                 inspection_data['data'] = guard_vessel_update(target.data or {}, inspection_data['data'])
                 previous = _json.loads(_json.dumps(target.data or {}))
-                db.add(AuditLog(id=upload_id, user_id=created_by_id, action='UPDATE', entity_type='inspection', entity_id=target_id,
+                receipt = AuditLog(id=upload_id, user_id=created_by_id, action='UPDATE', entity_type='inspection', entity_id=target_id,
                     details={'source': 'mobile_edit', 'previous_data': previous,
                         'previous_status': target.status,
                         'previous_questionnaire_id': str(target.questionnaire_id) if target.questionnaire_id else None,
-                        'previous_revision': inspection_revision(target)}))
+                        'previous_revision': inspection_revision(target)})
                 if target.questionnaire_id:
                     previous_questionnaire_id = target.questionnaire_id
                     methods = (await db.execute(select(NDTMethod).where(NDTMethod.inspection_id == target_id,
@@ -212,20 +190,8 @@ async def upload_inspection_archive(
                     project_id = uuid_lib.UUID(str(inspection_data["project_id"]))
                 except Exception:
                     pass
-            assignment_id_parsed = None
-            if inspection_data.get("assignment_id"):
-                try:
-                    _aid = uuid_lib.UUID(str(inspection_data["assignment_id"]))
-                    _exists = await db.execute(select(Assignment).where(Assignment.id == _aid))
-                    if _exists.scalar_one_or_none() is not None:
-                        assignment_id_parsed = _aid
-                except Exception:
-                    pass
-            if assignment_id_parsed and (inspection_data.get("status") or "DRAFT").upper() == "SIGNED":
-                ar_gate = await db.execute(select(Assignment).where(Assignment.id == assignment_id_parsed))
-                _asg_gate = ar_gate.scalar_one_or_none()
-                if _asg_gate:
-                    await assert_mandatory_standalone_protocol_uploaded(db, _asg_gate)
+            if task is not None and (inspection_data.get("status") or "DRAFT").upper() == "SIGNED":
+                await assert_mandatory_standalone_protocol_uploaded(db, task)
             new_inspection = target or Inspection(
                 id=document_id,
                 equipment_id=equipment_id,
@@ -242,17 +208,15 @@ async def upload_inspection_archive(
             )
             if target is None:
                 db.add(new_inspection)
-                if client_document_id:
-                    db.add(AuditLog(id=upload_id, user_id=created_by_id, action='CREATE',
-                        entity_type='inspection',entity_id=document_id,
-                        details={'source':'mobile_upload','client_document_id':str(client_document_id)}))
+                receipt = AuditLog(id=upload_id, user_id=created_by_id, action='CREATE',
+                    entity_type='inspection', entity_id=document_id,
+                    details={'source':'mobile_upload', 'client_document_id':client_document_id})
             else:
                 new_inspection.data = inspection_data.get('data', {})
                 new_inspection.conclusion = inspection_data.get('conclusion')
                 new_inspection.status = inspection_data.get('status', 'DRAFT')
                 new_inspection.date_performed = date_performed
                 new_inspection.updated_by = created_by_id
-                new_inspection.updated_at = datetime.now(timezone.utc)
             await db.flush()
             await db.refresh(new_inspection)
             # Сразу сохраняем ответ, чтобы не зависеть от состояния сессии в конце
@@ -276,21 +240,12 @@ async def upload_inspection_archive(
                     or (inspection_data_dict.get("thickness_measurements") and len(inspection_data_dict.get("thickness_measurements") or []) > 0)
                 )
                 if has_vessel_data:
-                    assignment_id_q = None
-                    if inspection_data.get("assignment_id"):
-                        try:
-                            aid_uuid = uuid_lib.UUID(str(inspection_data["assignment_id"]))
-                            exists = await db.execute(select(Assignment).where(Assignment.id == aid_uuid))
-                            if exists.scalar_one_or_none() is not None:
-                                assignment_id_q = aid_uuid
-                        except Exception:
-                            pass
                     new_questionnaire = Questionnaire(
                         equipment_id=equipment_id,
                         data=inspection_data_dict,
                         date_performed=date_performed,
                         status=inspection_data.get("status", "DRAFT"),
-                        assignment_id=assignment_id_q,
+                        assignment_id=assignment_id_parsed,
                         created_by=created_by_id,
                     )
                     db.add(new_questionnaire)
@@ -307,15 +262,6 @@ async def upload_inspection_archive(
                         await db.flush()
                     except Exception:
                         raise
-            assignment_id = None
-            if inspection_data.get("assignment_id"):
-                try:
-                    aid_uuid = uuid_lib.UUID(str(inspection_data["assignment_id"]))
-                    exists = await db.execute(select(Assignment).where(Assignment.id == aid_uuid))
-                    if exists.scalar_one_or_none() is not None:
-                        assignment_id = aid_uuid
-                except Exception:
-                    pass
             inspection_type = "VISUAL"
             if inspection_data_dict:
                 if inspection_data_dict.get("documents") or inspection_data_dict.get("vessel_name"):
@@ -331,7 +277,7 @@ async def upload_inspection_archive(
             _inspection_date = date_performed or datetime.now(timezone.utc)
             history_entry = InspectionHistory(
                 equipment_id=equipment_id,
-                assignment_id=assignment_id,
+                assignment_id=assignment_id_parsed,
                 inspection_type=inspection_type,
                 inspector_id=inspector_id,
                 inspection_date=_inspection_date,
@@ -341,16 +287,10 @@ async def upload_inspection_archive(
             )
             db.add(history_entry)
             await db.flush()
-            if assignment_id:
-                try:
-                    assignment_result = await db.execute(select(Assignment).where(Assignment.id == assignment_id))
-                    assignment = assignment_result.scalar_one_or_none()
-                    if assignment and (inspection_data.get("status") or "").upper() == "SIGNED":
-                        assignment.status = "COMPLETED"
-                        assignment.completed_at = datetime.now(timezone.utc)
-                    await db.flush()
-                except Exception:
-                    raise
+            if task is not None and (inspection_data.get("status") or "").upper() == "SIGNED":
+                task.status = "COMPLETED"
+                task.completed_at = datetime.now(timezone.utc)
+                await db.flush()
             # Обновляем equipment.attributes при SIGNED (независимо от наличия assignment)
             if (inspection_data.get("status") or "").upper() == "SIGNED":
                 try:
@@ -478,9 +418,15 @@ async def upload_inspection_archive(
                             mime_type=old_file.mime_type, uploaded_by=old_file.uploaded_by))
                         current_numbers.add(old_file.document_number)
             response_data["questionnaire_id"] = questionnaire_id
+            # Linking the questionnaire can set updated_at to PostgreSQL's
+            # transaction start time. Stamp the final version after all writes.
+            if target is not None:
+                new_inspection.updated_at = datetime.now(timezone.utc)
             await db.flush()
             await db.refresh(new_inspection)
             response_data['revision'] = inspection_revision(new_inspection)
+            receipt.details = {**receipt.details, 'accepted_revision': response_data['revision']}
+            db.add(receipt)
             await db.commit()
         finally:
             try:

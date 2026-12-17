@@ -50,6 +50,7 @@ async def test_mobile_autosave_sign_edit_retry_keeps_one_complete_inspection():
                             'report_form_id':'to-1','vessel_name':'Данные инженера','manufacturer':'Сохранённый завод',
                             'thickness_measurements':[{'point_number':'1','thickness':9.3}],
                             'additional_data':{'profile_values':{'shell_material':'09Г2С'}}}}
+                    original = json.loads(json.dumps(payload))
                     first=await upload_inspection_archive(archive(payload),'sync-test',db)
                     retry=await upload_inspection_archive(archive(payload),'sync-test',db)
                     assert retry['id']==first['id'] and retry['revision']==first['revision']
@@ -57,6 +58,9 @@ async def test_mobile_autosave_sign_edit_retry_keeps_one_complete_inspection():
                     payload.update(inspection_id=first['id'],source_revision=first['revision'])
                     payload['data']['manufacturer']='Исправленный завод'
                     edited=await upload_inspection_archive(archive(payload),'sync-test',db)
+                    with pytest.raises(HTTPException) as stale:
+                        await upload_inspection_archive(archive(original),'sync-test',db)
+                    assert stale.value.status_code == 409
                     payload.update(source_revision=edited['revision'],status='SIGNED')
                     signed=await upload_inspection_archive(archive(payload),'sync-test',db)
                     payload.update(source_revision=signed['revision'],status='DRAFT')
@@ -83,6 +87,17 @@ async def test_mobile_autosave_sign_edit_retry_keeps_one_complete_inspection():
                     assert error.value.status_code==409
                     assert (await db.get(Inspection,uuid.UUID(first['id']))).data['manufacturer']=='Исправленный завод'
                     assert await db.scalar(select(func.count()).select_from(AuditLog))==4
+                    row = await db.get(Inspection, uuid.UUID(first['id']))
+                    row.is_archived = True
+                    await db.commit()
+                    with pytest.raises(HTTPException) as archived:
+                        await upload_inspection_archive(archive(original), 'sync-test', db)
+                    assert archived.value.status_code == 409
+                    with pytest.raises(HTTPException) as duplicate:
+                        await upload_inspection_archive(archive(legacy), 'sync-test', db)
+                    assert duplicate.value.status_code == 409
+                    assert await db.scalar(select(func.count()).select_from(Inspection)) == 1
+                    assert (await db.get(Inspection, uuid.UUID(first['id']))).is_archived
             finally:
                 await transaction.rollback()
     finally:

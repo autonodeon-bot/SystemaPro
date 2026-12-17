@@ -65,10 +65,11 @@ async def main():
             task_id = str(task.id)
             if not os.getenv('UPLOADS_DIR'):
                 raise RuntimeError('Explicit audit uploads directory is required')
-            def upload(revision):
-                payload = {'equipment_id': assigned['id'], 'assignment_id': task_id, 'status': 'DRAFT',
+            def upload(revision, *, assignment=task_id, changes=None, attachment=b'%PDF-1.7 audit'):
+                payload = {'equipment_id': assigned['id'], 'assignment_id': assignment, 'status': 'DRAFT',
                     'data': {'vessel_name': 'Архивный тест', 'document_files': {'1': {'file_path': 'photos/doc_1.pdf'}}}}
-                files = {'checklist.json': json.dumps(payload).encode(), 'photos/doc_1.pdf': b'%PDF-1.7 audit'}
+                payload.update(changes or {})
+                files = {'checklist.json': json.dumps(payload).encode(), 'photos/doc_1.pdf': attachment}
                 manifest = {'version': 2, 'client_revision': revision,
                     'checksums': {name: hashlib.sha256(value).hexdigest() for name, value in files.items()}}
                 stream = io.BytesIO()
@@ -79,31 +80,94 @@ async def main():
                 stream.seek(0)
                 return UploadFile(filename='audit.zip', file=stream)
             first = await upload_inspection_archive(upload('one'), username=login, db=db)
-            again = await upload_inspection_archive(upload('one'), username=login, db=db)
+            async with AsyncSessionLocal() as separate:
+                again = await upload_inspection_archive(upload('one'), username=login, db=separate)
             assert first['id'] == again['id'] and again['status'] == 'already_received'
             saved = await db.get(Inspection, uuid.UUID(first['id']))
             saved_path = saved.data['document_files']['1']['file_path']
             assert Path(saved_path).read_bytes() == b'%PDF-1.7 audit'
             count_query = select(func.count()).select_from(Inspection).where(Inspection.equipment_id == uuid.UUID(assigned['id']))
             assert (await db.execute(count_query)).scalar_one() == 1
+            async def submit(file):
+                async with AsyncSessionLocal() as separate:
+                    return await upload_inspection_archive(file, username=login, db=separate)
+
+            async def conflict(request):
+                try:
+                    await request
+                except HTTPException as exc:
+                    assert exc.status_code == 409, exc.detail
+                else:
+                    raise AssertionError('Expected conflict, not a second inspection')
+
+            # Old clients sometimes omit report_form_id or rebuild the manifest.
+            rebuilt = await submit(upload('rebuilt'))
+            assert rebuilt['id'] == first['id'] and rebuilt['status'] == 'already_received'
+            await conflict(submit(upload('new-content', attachment=b'%PDF-1.7 changed')))
+            await conflict(submit(upload('new-device', changes={
+                'client_document_id': str(uuid.uuid4()), 'data': {'report_form_id': 'to-1'}})))
+            assert (await db.execute(count_query)).scalar_one() == 1
+            print('PASS: repacked ZIP acknowledged, changed file and competing document rejected')
+
+            async def new_task():
+                async with AsyncSessionLocal() as separate:
+                    owner = await separate.scalar(select(User.id).where(User.username == login))
+                    row = Assignment(equipment_id=uuid.UUID(assigned['id']), assigned_to=owner,
+                                     status='PENDING', report_form_id='to-1')
+                    separate.add(row)
+                    await separate.commit()
+                    return str(row.id)
+
+            other = await new_task()
             with patch('inspection_archive_api.shutil.copy2', side_effect=OSError('audit simulated disk full')):
                 try:
-                    await upload_inspection_archive(upload('two'), username=login, db=db)
+                    await submit(upload('two', assignment=other))
                     raise AssertionError('Broken attachment was acknowledged')
                 except HTTPException as exc:
                     assert exc.status_code == 500
             assert (await db.execute(count_query)).scalar_one() == 1
-            recovered = await upload_inspection_archive(upload('two'), username=login, db=db)
+            recovered = await submit(upload('two', assignment=other))
             assert recovered['id'] != first['id']
             assert (await db.execute(count_query)).scalar_one() == 2
-            async def concurrent_upload():
-                async with AsyncSessionLocal() as separate:
-                    return await upload_inspection_archive(upload('concurrent'), username=login, db=separate)
-            concurrent = await asyncio.gather(concurrent_upload(), concurrent_upload())
-            assert concurrent[0]['id'] == concurrent[1]['id']
+
+            parallel = await new_task()
+            results = await asyncio.gather(*(
+                submit(upload(str(n), assignment=parallel)) for n in range(5)))
+            assert len({result['id'] for result in results}) == 1
+            assert sum(result['status'] == 'created' for result in results) == 1
             assert (await db.execute(count_query)).scalar_one() == 3
-            print('PASS: archive retry reuses inspection, PDF bytes preserved, failed attachment rolls back, retry recovers')
-            print('PASS: concurrent archive submissions produce exactly one inspection')
+            print('PASS: rollback, retry and five simultaneous ZIP submissions')
+
+            from inspections_crud_api import create_inspection
+            from models import Questionnaire, InspectionHistory
+            direct = await new_task()
+            plain = {'equipment_id': assigned['id'], 'status': 'DRAFT',
+                     'data': {'assignment_id': direct, 'vessel_name': 'Test'}}
+            async def submit_json(payload):
+                async with AsyncSessionLocal() as separate:
+                    return await create_inspection(payload, username=login, db=separate)
+            submitted = await asyncio.gather(*(submit_json({**plain, 'timestamp': str(n)}) for n in range(5)))
+            for key in ('id', 'questionnaire_id', 'history_id', 'revision'):
+                assert len({result[key] for result in submitted}) == 1
+            assert sum(result['status'] == 'created' for result in submitted) == 1
+            await conflict(submit_json({**plain, 'conclusion': 'Another version'}))
+            await conflict(submit(upload('mixed', assignment=direct)))
+            await conflict(submit_json({**plain, 'assignment_id': task_id}))
+            for model in (Inspection, Questionnaire, InspectionHistory):
+                assert await db.scalar(select(func.count()).select_from(model).where(
+                    model.assignment_id == uuid.UUID(direct))) == 1
+            print('PASS: five JSON sends, nested task, cross-channel conflict and no duplicate child rows')
+
+            mixed = await new_task()
+            outcomes = await asyncio.gather(
+                submit(upload('mixed-zip', assignment=mixed)),
+                submit_json({'equipment_id': assigned['id'], 'assignment_id': mixed,
+                             'data': {'report_form_id': ' TO-1 ', 'vessel_name': 'Concurrent'}}),
+                return_exceptions=True)
+            assert sum(isinstance(item, HTTPException) and item.status_code == 409 for item in outcomes) == 1
+            assert sum(isinstance(item, dict) and item['status'] == 'created' for item in outcomes) == 1
+            assert (await db.execute(count_query)).scalar_one() == 5
+            print('PASS: simultaneous JSON and ZIP writers leave one record for one assignment')
         print('PASS: real PostgreSQL CRUD, role permissions, scoped search, conflict preservation and audit history')
         if '--reports' in sys.argv:
             from datetime import datetime, timezone

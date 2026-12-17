@@ -26,6 +26,7 @@ from inspection_utils import (
 )
 from standalone_protocols_api import assert_mandatory_standalone_protocol_uploaded
 from client_access import get_client_accessible_equipment_ids
+import inspection_sync_guard as sync_guard
 from inspection_edit_guard import inspection_revision
 
 router = APIRouter(tags=["inspections"])
@@ -46,28 +47,6 @@ class BulkArchiveRequest(BaseModel):
 # ---------------------------------------------------------------------------
 # Helper functions
 # ---------------------------------------------------------------------------
-async def _log_audit(
-    db: AsyncSession,
-    user_id: Optional[uuid_lib.UUID],
-    action: str,
-    entity_type: str,
-    entity_id: Optional[uuid_lib.UUID],
-    details: Optional[dict] = None,
-) -> None:
-    """Пишет запись в журнал аудита. Не бросает исключений."""
-    try:
-        entry = AuditLog(
-            user_id=user_id,
-            action=action,
-            entity_type=entity_type,
-            entity_id=entity_id,
-            details=details,
-        )
-        db.add(entry)
-    except Exception:
-        pass
-
-
 def _validate_create_inspection(data: dict) -> None:
     """Валидация тела запроса создания обследования. При ошибках бросает HTTPException с списком errors."""
     err = []
@@ -489,12 +468,14 @@ async def create_inspection(
 ):
     """Create new inspection. При авторизации заполняются created_by (аудит)."""
     try:
+        u = None
         created_by_id = None
         if username:
             user_result = await db.execute(select(User).where(or_(User.username == username, User.email == username)))
             u = user_result.scalar_one_or_none()
             if u:
                 created_by_id = u.id
+        inspection_data = dict(inspection_data)
         _validate_create_inspection(inspection_data)
         # Parse equipment_id
         equipment_id = None
@@ -520,21 +501,18 @@ async def create_inspection(
             except:
                 pass
 
-        # Parse assignment_id if provided
-        assignment_id_parsed = None
-        if inspection_data.get("assignment_id"):
-            try:
-                assignment_id_parsed = uuid_lib.UUID(str(inspection_data.get("assignment_id")))
-            except (ValueError, TypeError):
-                pass
-
-        if assignment_id_parsed and (inspection_data.get("status") or "DRAFT").upper() == "SIGNED":
-            asg_result = await db.execute(
-                select(Assignment).where(Assignment.id == assignment_id_parsed)
-            )
-            _asg = asg_result.scalar_one_or_none()
-            if _asg:
-                await assert_mandatory_standalone_protocol_uploaded(db, _asg)
+        assignment_id_parsed = sync_guard.assignment_id(inspection_data)
+        task = await sync_guard.lock_assignment(db, assignment_id_parsed, equipment_id, u)
+        request_id = None
+        if task is not None:
+            inspection_data['assignment_id'] = str(task.id)
+            request_id = sync_guard.receipt_id(created_by_id, inspection_data)
+            prior = await sync_guard.replay(db, request_id, created_by_id, equipment_id, task.id)
+            if prior:
+                return prior
+            await sync_guard.prevent_second_create(db, task, inspection_data.get('data') or {})
+            if (inspection_data.get("status") or "DRAFT").upper() == "SIGNED":
+                await assert_mandatory_standalone_protocol_uploaded(db, task)
 
         # Если в data указано include_opo_data=false, а у оборудования есть opo_id —
         # подтягиваем сохранённые данные ОПО и сливаем документы 1..9.
@@ -620,11 +598,6 @@ async def create_inspection(
         )
         db.add(new_inspection)
         await db.flush()
-        await _log_audit(
-            db, created_by_id, "CREATE", "inspection", new_inspection.id,
-            {"equipment_id": str(equipment_id), "status": inspection_data.get("status", "DRAFT")},
-        )
-        await db.commit()
         await db.refresh(new_inspection)
         
         # Если это чек-лист сосуда (vessel checklist), создаем questionnaire (чтобы мобильное могло загрузить фото/сканы)
@@ -657,41 +630,28 @@ async def create_inspection(
                         pass
                 
                 # Создаем questionnaire (только поля из модели: equipment_id, data, date_performed, status, assignment_id)
-                assignment_id_q = None
-                if inspection_data.get("assignment_id"):
-                    try:
-                        assignment_id_q = uuid_lib.UUID(inspection_data.get("assignment_id"))
-                    except Exception:
-                        pass
                 new_questionnaire = Questionnaire(
                     equipment_id=equipment_id,
                     data=inspection_data_dict,
                     date_performed=date_performed,
                     status=inspection_data.get("status", "DRAFT"),
-                    assignment_id=assignment_id_q,
+                    assignment_id=assignment_id_parsed,
                     created_by=created_by_id,
                 )
                 db.add(new_questionnaire)
-                await db.commit()
+                await db.flush()
                 await db.refresh(new_questionnaire)
                 questionnaire_id = str(new_questionnaire.id)
                 # Привязываем инспекцию к опросному листу (для отчётов и загрузки документов)
                 new_inspection.questionnaire_id = new_questionnaire.id
-                await db.commit()
+                await db.flush()
                 await db.refresh(new_inspection)
                 _create_ndt_methods_from_mobile(
                     db, new_inspection, new_questionnaire, equipment_id, inspection_data_dict
                 )
-                await db.commit()
+                await db.flush()
         
         # Создаем запись в истории обследований (версия 3.3.0)
-        assignment_id = None
-        if inspection_data.get("assignment_id"):
-            try:
-                assignment_id = uuid_lib.UUID(inspection_data.get("assignment_id"))
-            except:
-                pass
-        
         # Определяем тип обследования
         inspection_type = "VISUAL"
         if inspection_data_dict:
@@ -711,7 +671,7 @@ async def create_inspection(
         # Создаем запись в истории
         history_entry = InspectionHistory(
             equipment_id=equipment_id,
-            assignment_id=assignment_id,
+            assignment_id=assignment_id_parsed,
             inspection_type=inspection_type,
             inspector_id=inspector_id,
             inspection_date=date_performed or datetime.now(),
@@ -720,41 +680,30 @@ async def create_inspection(
             status=inspection_data.get("status", "DRAFT")
         )
         db.add(history_entry)
-        await db.commit()
+        await db.flush()
         await db.refresh(history_entry)
 
-        # Обновляем статус задания (чтобы у инженера отмечалось выполнено/не выполнено)
-        if assignment_id:
-            try:
-                assignment_result = await db.execute(
-                    select(Assignment).where(Assignment.id == assignment_id)
-                )
-                assignment = assignment_result.scalar_one_or_none()
-                if assignment:
-                    insp_status = (inspection_data.get("status") or "DRAFT").upper()
-                    if insp_status == "SIGNED":
-                        assignment.status = "COMPLETED"
-                        assignment.completed_at = datetime.now()
-                        # Обновляем equipment.attributes теххарактеристикой из обследования
-                        try:
-                            data_dict = inspection_data.get("data") or {}
-                            if data_dict and isinstance(data_dict, dict):
-                                await _update_equipment_attrs(db, equipment_id, data_dict)
-                        except Exception:
-                            pass
-                    elif insp_status == "DRAFT":
-                        # Черновик — это "в работе"
-                        if assignment.status not in ["COMPLETED", "CANCELLED"]:
-                            assignment.status = "IN_PROGRESS"
-                    else:
-                        # Прочие статусы не меняем, чтобы не ломать логику
-                        pass
-                    await db.commit()
-            except Exception:
-                # Не блокируем создание инспекции из-за статуса задания
-                await db.rollback()
-        
-        return {
+        if task is not None:
+            status = (inspection_data.get("status") or "DRAFT").upper()
+            if status == "SIGNED":
+                task.status = "COMPLETED"
+                task.completed_at = datetime.now()
+                if inspection_data_dict:
+                    await _update_equipment_attrs(db, equipment_id, inspection_data_dict)
+            elif status == "DRAFT" and task.status not in ("COMPLETED", "CANCELLED"):
+                task.status = "IN_PROGRESS"
+
+        # Publish one transaction. A lost response must never leave a partial
+        # checklist or a second set of questionnaire/history records on retry.
+        await db.flush()
+        await db.refresh(new_inspection)
+        revision = inspection_revision(new_inspection)
+        db.add(AuditLog(id=request_id or uuid_lib.uuid4(), user_id=created_by_id,
+            action="CREATE", entity_type="inspection", entity_id=new_inspection.id,
+            details={"equipment_id": str(equipment_id), "status": new_inspection.status,
+                     "history_id": str(history_entry.id), "accepted_revision": revision}))
+        response = {
+            "revision": revision,
             "id": str(new_inspection.id),
             "equipment_id": str(new_inspection.equipment_id),
             "questionnaire_id": questionnaire_id,
@@ -762,7 +711,10 @@ async def create_inspection(
             "status": "created",
             "date_performed": new_inspection.date_performed.isoformat() if new_inspection.date_performed else None,
         }
+        await db.commit()
+        return response
     except HTTPException:
+        await db.rollback()
         raise
     except Exception as e:
         await db.rollback()
