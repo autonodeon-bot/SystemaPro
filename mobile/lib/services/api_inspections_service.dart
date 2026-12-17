@@ -236,21 +236,26 @@ mixin ApiInspectionsMixin on ApiServiceBase {
         if (token != null) 'Authorization': 'Bearer $token',
       };
 
-      final uri = equipmentId != null
-          ? Uri.parse('${ApiServiceBase.baseUrl}/api/inspections?equipment_id=$equipmentId')
-          : Uri.parse('${ApiServiceBase.baseUrl}/api/inspections');
-
-      final response = await http.get(
-        uri,
-        headers: headers,
-      );
-
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        return List<Map<String, dynamic>>.from(data['items']);
-      } else {
-        throw Exception('Failed to load inspections: ${response.statusCode}');
-      }
+      final items = <Map<String, dynamic>>[];
+      const pageSize = 100;
+      do {
+        final uri = Uri.parse('${ApiServiceBase.baseUrl}/api/inspections').replace(
+          queryParameters: {
+            if (equipmentId != null) 'equipment_id': equipmentId,
+            'limit': '$pageSize',
+            'skip': '${items.length}',
+          },
+        );
+        final response = await http.get(uri, headers: headers).timeout(ApiServiceBase.requestTimeout);
+        if (response.statusCode != 200) {
+          throw Exception('Failed to load inspections: ${response.statusCode}');
+        }
+        final data = json.decode(utf8.decode(response.bodyBytes));
+        final page = List<Map<String, dynamic>>.from(data['items']);
+        items.addAll(page);
+        if (page.length < pageSize || equipmentId == null) break;
+      } while (true);
+      return items;
     } catch (e) {
       throw Exception('Error fetching inspections: $e');
     }

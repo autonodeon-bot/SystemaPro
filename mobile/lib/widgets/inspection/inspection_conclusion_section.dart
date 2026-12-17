@@ -410,7 +410,7 @@ class _InspectionConclusionSectionState
                   : Text(
                       'Сохранить (черновик)',
                       style: TextStyle(
-                        color: AppColors.onSurface(context),
+                        color: Colors.white,
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
                       ),
@@ -426,11 +426,11 @@ class _InspectionConclusionSectionState
             button: true,
             child: SizedBox(
               width: double.infinity,
-              height: 52,
+
               child: ElevatedButton(
                 onPressed: widget.isSubmitting ? null : widget.onSignAndFinish,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF22c55e),
+                  backgroundColor: const Color(0xFF11734B),
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   minimumSize: const Size(double.infinity, 48),
                   shape: RoundedRectangleBorder(
@@ -443,13 +443,13 @@ class _InspectionConclusionSectionState
                         height: 20,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: AppColors.onSurface(context),
+                          color: Colors.white,
                         ),
                       )
                     : Text(
                         'Подписать / Завершить',
                         style: TextStyle(
-                          color: AppColors.onSurface(context),
+                          color: Colors.white,
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
                         ),

@@ -38,6 +38,7 @@ class VesselSchemeConstructorScreen extends StatefulWidget {
   final Set<String> measuredPointIds;
   final Set<String> measuredZoneIds;
   final List<Map<String, dynamic>> legacyMeasurements;
+  final File? referenceImage;
   final Map<String, dynamic>? initialGeometry;
   final String? initialOrientation;
   final String? initialEquipmentKind;
@@ -50,6 +51,7 @@ class VesselSchemeConstructorScreen extends StatefulWidget {
     this.measuredPointIds = const {},
     this.measuredZoneIds = const {},
     this.legacyMeasurements = const [],
+    this.referenceImage,
     this.initialGeometry,
     this.initialOrientation,
     this.initialEquipmentKind,
@@ -96,8 +98,8 @@ class _VesselSchemeConstructorScreenState
       _orientation = 'horizontal';
     }
     final initial = widget.initialGeometry;
-    if (initial?['schema_version'] == 2) {
-      _orientation = initial?['orientation'] == 'horizontal' ? 'horizontal' : 'vertical';
+    if (_directVessel) {
+      if (initial?['orientation'] != null) _orientation = initial!['orientation'] == 'horizontal' ? 'horizontal' : 'vertical';
       return;
     }
     if (initial != null) {
@@ -105,6 +107,9 @@ class _VesselSchemeConstructorScreenState
     }
     _loadKinds();
   }
+
+  bool get _directVessel => widget.initialGeometry?['schema_version'] == 2 ||
+      (widget.initialGeometry?['form_id'] ?? widget.initialFormId)?.toString().toLowerCase() == 'to-1';
 
   void _restoreGeometry(Map<String, dynamic> g) {
     _orientation = g['orientation'] == 'horizontal' ? 'horizontal' : 'vertical';
@@ -382,9 +387,10 @@ class _VesselSchemeConstructorScreenState
   @override
   Widget build(BuildContext context) {
     final saved = widget.initialGeometry;
-    if (saved?['schema_version'] == 2 || (!_loadingKinds && _isVesselFamily && _step > 0)) {
+    if (_directVessel || (!_loadingKinds && _isVesselFamily && _step > 0)) {
       return VesselConstructorV2Screen(
         initialGeometry: widget.initialGeometry,
+        referenceImage: widget.referenceImage,
         orientation: _orientation,
         equipmentKind: saved?['equipment_kind']?.toString() ?? _selected?.code ?? widget.initialEquipmentKind ?? 'vessel',
         formId: saved?['form_id']?.toString() ?? _selected?.formId ?? widget.initialFormId,

@@ -680,19 +680,13 @@ const ReportGeneration = () => {
         onResetFilters={resetFilters}
       />
 
-      <div className="rounded-xl border border-app-border bg-app-surface-alt/40 p-4 md:p-5">
-        <div className="flex flex-wrap items-center gap-2 mb-2">
-          <Smartphone className="h-5 w-5 text-teal-500 shrink-0" aria-hidden />
-          <h2 className="text-base md:text-lg font-semibold text-app-text tracking-tight">
-            Протоколы только с телефона
-          </h2>
-        </div>
-        <p className="text-sm text-app-text3 mb-4 max-w-3xl">
-          Записи без привязки к чек-листу в вебе: быстрый контроль, протокол НК и протоколы по вашему шаблону из мобильного приложения. Доступен один файл DOCX — полный отчёт по обследованию не требуется.
-        </p>
-        {standaloneProtocols.length === 0 ? (
-          <p className="text-sm text-app-text3">Пока нет сохранённых протоколов с мобильного приложения.</p>
-        ) : (
+      {standaloneProtocols.length > 0 && (
+        <details className="rounded-xl border border-app-border bg-app-surface-alt/40 p-4">
+          <summary className="cursor-pointer text-app-text font-medium">
+            <Smartphone className="inline h-5 w-5 mx-2 text-teal-500" aria-hidden />
+            Протоколы с телефона без обследования ({standaloneProtocols.length})
+          </summary>
+          <p className="text-sm text-app-text3 my-3">Быстрый контроль, протоколы НК и пользовательские шаблоны доступны в формате DOCX.</p>
           <ul className="divide-y divide-app-border rounded-lg border border-app-border overflow-hidden bg-app-surface">
             {standaloneProtocols.map((row) => {
               const t = row.title?.trim() || 'Без названия';
@@ -724,8 +718,8 @@ const ReportGeneration = () => {
               );
             })}
           </ul>
-        )}
-      </div>
+        </details>
+      )}
 
       <GroupedReportList
         groupedItems={groupedItems}

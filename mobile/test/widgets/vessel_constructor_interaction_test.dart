@@ -46,16 +46,23 @@ Future<void> _select(WidgetTester tester, String id) async {
   expect(_painter(tester).selection, id);
 }
 
-Future<void> _close(WidgetTester tester) async {
+// The store runs real SQLite work outside Flutter's fake clock. Poll until the
+// write is acknowledged, allowing for concurrent Gradle I/O on slower disks.
+Future<void> _waitForStore(WidgetTester tester) async {
   final dynamic state = tester.state(find.byType(VesselConstructorV2Screen));
   var saved = false;
   (state.store as VesselConstructorStore).flush().then((_) => saved = true);
-  for (var n = 0; n < 100 && !saved; n++) {
+  for (var n = 0; n < 400 && !saved; n++) {
     await tester
         .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pump();
   }
-  expect(saved, isTrue);
+  expect(saved, isTrue,
+      reason: 'Очередь реальных записей SQLite должна завершиться');
+}
+
+Future<void> _close(WidgetTester tester) async {
+  await _waitForStore(tester);
   await tester.pumpWidget(const SizedBox());
   await tester.pumpAndSettle();
 }
@@ -401,16 +408,7 @@ void main() {
     expect(_painter(tester).layout.model.entity(copyId)!['archived'], false);
     await tester.tap(find.byTooltip('Закрыть инструменты'));
     await tester.pumpAndSettle();
-    final dynamic state = tester.state(find.byType(VesselConstructorV2Screen));
-    var saved = false;
-    (state.store as VesselConstructorStore).flush().then((_) => saved = true);
-    for (var n = 0; n < 100 && !saved; n++) {
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
-    }
-    expect(saved, isTrue,
-        reason: 'Очередь реальных записей SQLite должна завершиться');
+    await _waitForStore(tester);
     final draft =
         await tester.runAsync(() => DatabaseService.getDraft('metadata-tools'));
     expect(

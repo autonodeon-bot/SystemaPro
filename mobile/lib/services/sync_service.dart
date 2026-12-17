@@ -326,10 +326,169 @@ class SyncService {
           int reportIndex, int reportTotal, int bytesSent, int totalBytes)?
       onUploadProgress;
 
-  /// Синхронизировать все ожидающие диагностики и загрузить оборудование.
-  /// Каждое обследование собирается в ZIP-архив и загружается одним запросом (с прогрессом).
-  Future<SyncResult> syncPendingInspections() => _activeSync ??=
-      _syncPendingInspections().whenComplete(() => _activeSync = null);
+  static Future<String>? _reportUpload;
+
+  Future<SyncResult> syncPendingInspections() async {
+    final report = _reportUpload;
+    if (report != null) {
+      try {
+        await report;
+      } catch (_) {/* Retry through the normal queue. */}
+    }
+    return _activeSync ??=
+        _syncPendingInspections().whenComplete(() => _activeSync = null);
+  }
+
+  Future<String> sendSignedForReport(String documentId) {
+    if (_reportUpload != null) {
+      throw StateError('Дождитесь окончания отправки предыдущего отчёта.');
+    }
+    return _reportUpload = _sendSignedForReport(documentId)
+        .whenComplete(() => _reportUpload = null);
+  }
+
+  Future<String> _sendSignedForReport(String documentId) async {
+    await _activeSync;
+    final pending = (await DatabaseService.getPendingInspections())
+        .where((row) =>
+            row['client_document_id'] == documentId &&
+            row['status'] == 'SIGNED')
+        .toList();
+    if (pending.isEmpty) {
+      final saved = await getCachedDocument(documentId);
+      if (saved?['status'] == 'SIGNED' && saved?['inspection_id'] != null) {
+        return saved!['inspection_id'].toString();
+      }
+      throw StateError('Подписанная версия не найдена в очереди.');
+    }
+    if (!await _apiService.ensureValidToken()) {
+      throw Exception('Проверьте сеть и вход в приложение.');
+    }
+    final result = SyncResult();
+    await _sendInspections(pending, result);
+    final id = result.uploadedIds[pending.last['id'].toString()];
+    if (id == null)
+      throw Exception(result.lastFailureReason ?? 'Повторите синхронизацию.');
+    return id;
+  }
+
+  Future<void> _sendInspections(
+      List<Map<String, dynamic>> pendingInspections, SyncResult result) async {
+    if (pendingInspections.isNotEmpty) {
+      // Отправляем и DRAFT, и SIGNED: офлайн-работа должна появляться на сервере после синхронизации.
+      final toSend = List<Map<String, dynamic>>.from(pendingInspections);
+      final totalReports = toSend.length;
+
+      for (var reportIndex = 0; reportIndex < toSend.length; reportIndex++) {
+        final snapshot = toSend[reportIndex];
+        final current = (await getPendingInspections())
+            .where((item) => item['id'] == snapshot['id'])
+            .firstOrNull;
+        if (current == null) continue;
+        // A preceding upload may have assigned the server ID/revision to the
+        // next local revision of this document while this batch was running.
+        final inspectionData = current;
+        String? zipPath;
+        try {
+          final data = inspectionData['data'] as Map<String, dynamic>? ?? {};
+          final rawEqId = inspectionData['equipment_id'];
+          final equipmentId = rawEqId != null ? rawEqId.toString().trim() : '';
+          if (equipmentId.isEmpty) {
+            result.lastFailureReason =
+                'Нет ID оборудования в сохранённых данных';
+            await DatabaseService.recordInspectionSyncError(
+                inspectionData, result.lastFailureReason!);
+
+            result.failedCount++;
+            continue;
+          }
+
+          zipPath = await InspectionArchiveService.buildArchive(
+              inspectionData: inspectionData);
+          final zipFile = File(zipPath);
+          final totalBytes = zipFile.lengthSync();
+
+          final submitResult = await _uploadInspectionArchiveWithRetry(
+            zipPath: zipPath,
+            reportIndex: reportIndex,
+            totalReports: totalReports,
+            totalBytes: totalBytes,
+          );
+
+          try {
+            zipFile.deleteSync();
+          } catch (_) {}
+
+          final inspectionId = submitResult['id'] as String?;
+          if (inspectionId == null)
+            throw StateError('Сервер не подтвердил ID обследования');
+          await DatabaseService.acknowledgeInspectionUpload(inspectionData,
+              serverInspectionId: inspectionId,
+              serverRevision: submitResult['revision']?.toString());
+          if (submitResult.containsKey('questionnaire_id') &&
+              submitResult['questionnaire_id'] != null) {
+            inspectionData['questionnaire_id_synced'] =
+                submitResult['questionnaire_id'] as String;
+          }
+
+          final checklist = data['equipment_type'] != null &&
+                  (data['equipment_type']
+                          .toString()
+                          .toUpperCase()
+                          .contains('COMPRESSOR') ||
+                      data['equipment_type']
+                          .toString()
+                          .toUpperCase()
+                          .contains('КОМПРЕССОР'))
+              ? CompressorChecklist.fromJson(data)
+              : VesselChecklist.fromJson(data);
+          try {
+            final conflicts = await _apiService.updateEquipmentFromChecklist(
+                equipmentId: equipmentId, checklist: checklist);
+            if (conflicts.isNotEmpty) result.conflictCount += conflicts.length;
+          } catch (e) {
+            print('Ошибка обновления данных оборудования: $e');
+          }
+          final verificationEquipmentIds =
+              inspectionData['verification_equipment_ids'] as List<dynamic>?;
+          if (verificationEquipmentIds != null &&
+              verificationEquipmentIds.isNotEmpty) {
+            try {
+              final equipmentIds = verificationEquipmentIds
+                  .map((id) => id.toString())
+                  .where((id) => id.isNotEmpty)
+                  .toList();
+              if (equipmentIds.isNotEmpty) {
+                await _apiService.addEquipmentToInspection(
+                    inspectionId, equipmentIds);
+              }
+            } catch (e) {
+              print('Ошибка добавления оборудования для поверок: $e');
+            }
+          }
+          result.uploadedIds[inspectionData['id'].toString()] = inspectionId;
+          result.syncedCount++;
+        } catch (e) {
+          try {
+            if (zipPath != null) File(zipPath).deleteSync();
+          } catch (_) {}
+          result.lastFailureReason = e is Exception ? e.toString() : '$e';
+          if (result.lastFailureReason != null &&
+              result.lastFailureReason!.startsWith('Exception: ')) {
+            result.lastFailureReason =
+                result.lastFailureReason!.substring('Exception: '.length);
+          }
+          print('Синхронизация: ошибка отправки обследования: $e');
+          await DatabaseService.recordInspectionSyncError(
+              inspectionData, result.lastFailureReason ?? 'Ошибка отправки');
+
+          result.failedCount++;
+        }
+      }
+
+      // Each accepted revision has already been acknowledged, before follow-up requests.
+    }
+  }
 
   Future<SyncResult> _syncPendingInspections() async {
     final result = SyncResult();
@@ -447,126 +606,7 @@ class SyncService {
       final standaloneFailed = await _syncPendingStandaloneProtocols(result);
       await DatabaseService.replacePendingStandaloneProtocols(standaloneFailed);
 
-      if (pendingInspections.isNotEmpty) {
-        final failedInspections = <Map<String, dynamic>>[];
-        final successfulInspections = <Map<String, dynamic>>[];
-
-        // Отправляем и DRAFT, и SIGNED: офлайн-работа должна появляться на сервере после синхронизации.
-        final toSend = List<Map<String, dynamic>>.from(pendingInspections);
-        final totalReports = toSend.length;
-
-        for (var reportIndex = 0; reportIndex < toSend.length; reportIndex++) {
-          final snapshot = toSend[reportIndex];
-          final current = (await getPendingInspections())
-              .where((item) => item['id'] == snapshot['id'])
-              .firstOrNull;
-          if (current == null) continue;
-          // A preceding upload may have assigned the server ID/revision to the
-          // next local revision of this document while this batch was running.
-          final inspectionData = current;
-          String? zipPath;
-          try {
-            final data = inspectionData['data'] as Map<String, dynamic>? ?? {};
-            final rawEqId = inspectionData['equipment_id'];
-            final equipmentId =
-                rawEqId != null ? rawEqId.toString().trim() : '';
-            if (equipmentId.isEmpty) {
-              result.lastFailureReason =
-                  'Нет ID оборудования в сохранённых данных';
-              await DatabaseService.recordInspectionSyncError(
-                  inspectionData, result.lastFailureReason!);
-              failedInspections.add(inspectionData);
-              result.failedCount++;
-              continue;
-            }
-
-            zipPath = await InspectionArchiveService.buildArchive(
-                inspectionData: inspectionData);
-            final zipFile = File(zipPath);
-            final totalBytes = zipFile.lengthSync();
-
-            final submitResult = await _uploadInspectionArchiveWithRetry(
-              zipPath: zipPath,
-              reportIndex: reportIndex,
-              totalReports: totalReports,
-              totalBytes: totalBytes,
-            );
-
-            try {
-              zipFile.deleteSync();
-            } catch (_) {}
-
-            final inspectionId = submitResult['id'] as String?;
-            if (inspectionId == null)
-              throw StateError('Сервер не подтвердил ID обследования');
-            await DatabaseService.acknowledgeInspectionUpload(inspectionData,
-                serverInspectionId: inspectionId,
-                serverRevision: submitResult['revision']?.toString());
-            if (submitResult.containsKey('questionnaire_id') &&
-                submitResult['questionnaire_id'] != null) {
-              inspectionData['questionnaire_id_synced'] =
-                  submitResult['questionnaire_id'] as String;
-            }
-
-            final checklist = data['equipment_type'] != null &&
-                    (data['equipment_type']
-                            .toString()
-                            .toUpperCase()
-                            .contains('COMPRESSOR') ||
-                        data['equipment_type']
-                            .toString()
-                            .toUpperCase()
-                            .contains('КОМПРЕССОР'))
-                ? CompressorChecklist.fromJson(data)
-                : VesselChecklist.fromJson(data);
-            try {
-              final conflicts = await _apiService.updateEquipmentFromChecklist(
-                  equipmentId: equipmentId, checklist: checklist);
-              if (conflicts.isNotEmpty)
-                result.conflictCount += conflicts.length;
-            } catch (e) {
-              print('Ошибка обновления данных оборудования: $e');
-            }
-            final verificationEquipmentIds =
-                inspectionData['verification_equipment_ids'] as List<dynamic>?;
-            if (verificationEquipmentIds != null &&
-                verificationEquipmentIds.isNotEmpty) {
-              try {
-                final equipmentIds = verificationEquipmentIds
-                    .map((id) => id.toString())
-                    .where((id) => id.isNotEmpty)
-                    .toList();
-                if (equipmentIds.isNotEmpty) {
-                  await _apiService.addEquipmentToInspection(
-                      inspectionId, equipmentIds);
-                }
-              } catch (e) {
-                print('Ошибка добавления оборудования для поверок: $e');
-              }
-            }
-            inspectionData['_server_revision'] = submitResult['revision'];
-            successfulInspections.add(inspectionData);
-            result.syncedCount++;
-          } catch (e) {
-            try {
-              if (zipPath != null) File(zipPath).deleteSync();
-            } catch (_) {}
-            result.lastFailureReason = e is Exception ? e.toString() : '$e';
-            if (result.lastFailureReason != null &&
-                result.lastFailureReason!.startsWith('Exception: ')) {
-              result.lastFailureReason =
-                  result.lastFailureReason!.substring('Exception: '.length);
-            }
-            print('Синхронизация: ошибка отправки обследования: $e');
-            await DatabaseService.recordInspectionSyncError(
-                inspectionData, result.lastFailureReason ?? 'Ошибка отправки');
-            failedInspections.add(inspectionData);
-            result.failedCount++;
-          }
-        }
-
-        // Each accepted revision has already been acknowledged, before follow-up requests.
-      }
+      await _sendInspections(pendingInspections, result);
 
       final questionnaireFailed = await _syncPendingQuestionnaires(result);
       await DatabaseService.replacePendingQuestionnaires(questionnaireFailed);
@@ -1401,6 +1441,7 @@ class SyncService {
 }
 
 class SyncResult {
+  final Map<String, String> uploadedIds = {};
   bool success = false;
   int syncedCount = 0;
   int failedCount = 0;

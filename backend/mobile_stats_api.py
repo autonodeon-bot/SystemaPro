@@ -20,8 +20,8 @@ from shared import cert_areas_list
 
 router = APIRouter(tags=["mobile"])
 
-MOBILE_APP_VERSION = os.getenv("MOBILE_APP_VERSION", "3.8.4")
-MOBILE_APP_BUILD = os.getenv("MOBILE_APP_BUILD", "94")
+MOBILE_APP_VERSION = os.getenv("MOBILE_APP_VERSION", "3.8.5")
+MOBILE_APP_BUILD = os.getenv("MOBILE_APP_BUILD", "95")
 MOBILE_APP_DOWNLOAD_URL = os.getenv(
     "MOBILE_APP_DOWNLOAD_URL",
     f"https://neftcontrol.ru/mobile/es-td-ngo-{MOBILE_APP_VERSION}-{MOBILE_APP_BUILD}.apk",

@@ -46,7 +46,7 @@ interface GroupedReportListProps {
 }
 
 const iconBtnBase =
-  'p-2 rounded-lg border transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center';
+  'min-h-10 gap-1 p-2 text-xs font-medium rounded-lg border transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center';
 
 const IconAction = ({
   title,
@@ -106,9 +106,9 @@ const ReportActionGroup = ({
 
   return (
     <div
-      className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 ${accentClass} ${blocked ? 'opacity-50' : ''}`}
+      className={`flex flex-wrap items-center gap-1.5 rounded-lg border px-2 py-1.5 ${accentClass} ${blocked ? 'opacity-50' : ''}`}
     >
-      <span className="hidden sm:flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide mr-1 min-w-[2.5rem]">
+      <span className="flex items-center gap-1 text-xs font-bold uppercase tracking-wide mr-1 min-w-[2.5rem]">
         <Icon size={12} aria-hidden />
         {reportType === 'TECHNICAL_REPORT' ? 'ТО' : 'ЭПБ'}
       </span>
@@ -126,7 +126,7 @@ const ReportActionGroup = ({
         disabled={disabled}
         className="text-blue-400 border-blue-500/20 bg-blue-500/10 hover:bg-blue-500/20"
       >
-        <FilePlus size={16} />
+        <FilePlus size={16} /> PDF
       </IconAction>
       <IconAction
         title={blocked ? expertiseHint : `Сгенерировать DOCX: ${label}`}
@@ -134,7 +134,7 @@ const ReportActionGroup = ({
         disabled={disabled}
         className="text-green-400 border-green-500/20 bg-green-500/10 hover:bg-green-500/20"
       >
-        <FileCode size={16} />
+        <FileCode size={16} /> DOCX
       </IconAction>
       {existingReport && (
         <>
@@ -142,9 +142,9 @@ const ReportActionGroup = ({
             title={`Скачать PDF: ${label}`}
             onClick={() => onDownloadReport(existingReport.id, 'pdf')}
             disabled={generatingId === inspectionId}
-            className="text-amber-300 border-amber-500/20 bg-amber-500/10 hover:bg-amber-500/20"
+            className="text-app-text border-amber-500/20 bg-amber-500/10 hover:bg-amber-500/20"
           >
-            <Download size={16} />
+            <Download size={16} /> PDF
           </IconAction>
           {existingReport.word_file_path && (
             <IconAction
@@ -153,7 +153,7 @@ const ReportActionGroup = ({
               disabled={generatingId === inspectionId}
               className="text-teal-400 border-teal-500/20 bg-teal-500/10 hover:bg-teal-500/20"
             >
-              <FileText size={16} />
+              <FileText size={16} /> DOCX
             </IconAction>
           )}
         </>
@@ -304,7 +304,7 @@ const GroupedReportList = ({
                                 reportType="EXPERTISE"
                               />
                               <div className="flex items-center gap-1 rounded-lg border border-amber-500/20 bg-amber-500/5 px-2 py-1.5 w-fit">
-                                <span className="hidden sm:flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide mr-1 text-amber-300">
+                                <span className="flex items-center gap-1 text-xs font-bold uppercase tracking-wide mr-1 text-app-text">
                                   <ClipboardList size={12} aria-hidden />
                                   Диагн.
                                 </span>
@@ -312,9 +312,9 @@ const GroupedReportList = ({
                                   title="Диагностический отчёт (DOCX)"
                                   onClick={() => onGenerateDirectly(inspection.id, 'DIAGNOSTICS', 'docx')}
                                   disabled={generatingId === inspection.id}
-                                  className="text-amber-300 border-amber-500/20 bg-amber-500/10 hover:bg-amber-500/20"
+                                  className="text-app-text border-amber-500/20 bg-amber-500/10 hover:bg-amber-500/20"
                                 >
-                                  <FilePlus size={16} />
+                                  <FilePlus size={16} /> DOCX
                                 </IconAction>
                               </div>
                             </div>

@@ -651,6 +651,11 @@ class VesselChecklist {
       checklist.baseVesselScheme =
           BaseVesselScheme.fromJson(Map<String, dynamic>.from(baseRaw));
     }
+    final standaloneGeometry = json['scheme_geometry'];
+    if ((checklist.baseVesselScheme?.geometry?.isEmpty ?? true) && standaloneGeometry is Map && standaloneGeometry.isNotEmpty) {
+      checklist.baseVesselScheme ??= BaseVesselScheme();
+      checklist.baseVesselScheme!.geometry = Map<String, dynamic>.from(standaloneGeometry);
+    }
     final custRaw = json['customer_info'];
     if (custRaw is Map) {
       checklist.customerInfo = custRaw.map(

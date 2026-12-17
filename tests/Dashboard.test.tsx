@@ -78,7 +78,8 @@ describe('Dashboard', () => {
 
     expect(await screen.findByText('128')).toBeInTheDocument();
     expect(screen.getByText('Просроченные задания')).toBeInTheDocument();
-    expect(screen.getByText('Резервуар Р-101')).toBeInTheDocument();
+    // The same equipment appears in upcoming assignments and recent activity.
+    expect(screen.getAllByText('Резервуар Р-101')).toHaveLength(2);
     expect(screen.getByText('Динамика работ')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/dashboard?days=30', expect.objectContaining({
       headers: expect.objectContaining({ Authorization: 'Bearer test-token' }),
@@ -105,7 +106,8 @@ describe('Dashboard', () => {
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Поиск по заданиям и событиям' }), { target: { value: 'Резервуар' } });
 
-    expect(screen.getByText('Резервуар Р-101')).toBeInTheDocument();
+    // The same equipment appears in upcoming assignments and recent activity.
+    expect(screen.getAllByText('Резервуар Р-101')).toHaveLength(2);
     expect(screen.queryByText('Насос Н-4')).not.toBeInTheDocument();
   });
 

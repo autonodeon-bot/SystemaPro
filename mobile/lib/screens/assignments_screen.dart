@@ -17,6 +17,8 @@ import '../widgets/assignments/assignment_group.dart';
 import '../widgets/assignments/assignments_flat_list.dart';
 import '../widgets/assignments/assignments_grouped_list.dart';
 import 'custom_protocol_screen.dart';
+import '../widgets/assignments/saved_inspection_picker.dart';
+import 'inspection_pdf_screen.dart';
 
 enum _AssignmentEntryChoice { template, inspection, cancel }
 
@@ -689,68 +691,57 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
         final eq = equipment;
         await _syncService.saveEquipmentOffline([eq]);
 
-        if (choice == 'edit') {
+        if (choice == 'edit' || choice == 'pdf') {
+          final forPdf = choice == 'pdf';
+          List<Map<String, dynamic>> matches;
           try {
-            final inspections = await _apiService.getInspections(eq.id);
-            Map<String, dynamic>? existingInspection;
-            for (var insp in inspections) {
-              final data = insp['data'] as Map<String, dynamic>?;
-              if (data != null) {
-                final assignmentIdInData =
-                    (insp['assignment_id'] ?? data['assignment_id'])
-                        ?.toString();
-                if (assignmentIdInData == assignment.id) {
-                  existingInspection = insp;
-                  break;
-                }
-              }
-            }
-
-            if (existingInspection != null) {
-              if (mounted) {
-                _recentService.addRecent(
-                  assignmentId: assignment.id,
-                  equipmentId: eq.id,
-                  title: assignment.equipmentName,
-                );
-                await _openInspectionAfterTemplateChoice(
-                  assignment: assignment,
-                  equipment: eq,
-                  existingInspectionId: existingInspection['id'] as String,
-                );
-                _loadAssignments();
-                _loadRecent();
-              }
-            } else {
-              if (mounted) {
-                _recentService.addRecent(
-                  assignmentId: assignment.id,
-                  equipmentId: eq.id,
-                  title: assignment.equipmentName,
-                );
-                await _openInspectionAfterTemplateChoice(
-                  assignment: assignment,
-                  equipment: eq,
-                );
-                _loadAssignments();
-                _loadRecent();
-              }
-            }
-          } catch (e) {
-            if (mounted) {
-              await _openInspectionAfterTemplateChoice(
-                assignment: assignment,
-                equipment: eq,
-              );
-              _loadAssignments();
-              _loadRecent();
-              _recentService.addRecent(
-                assignmentId: assignment.id,
+            matches = recordsForAssignment(
+                await _apiService.getInspections(eq.id), assignment.id, eq.id);
+          } catch (_) {
+            final cached = await _syncService.getCachedInspection(
                 equipmentId: eq.id,
-                title: assignment.equipmentName,
-              );
+                assignmentId: assignment.id,
+                reportFormId: assignment.reportFormId);
+            if (cached == null || cached['inspection_id'] == null || forPdf) {
+              throw Exception(
+                  'Нужна связь с сервером для получения обследований задания.');
             }
+            matches = [
+              {...cached, 'id': cached['inspection_id']}
+            ];
           }
+          if (!mounted) return;
+          final selected =
+              await chooseInspection(context, matches, forPdf: forPdf);
+          if (!mounted || selected == null) return;
+          final id = selected['id'].toString();
+          if (forPdf) {
+            await Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => InspectionPdfScreen(
+                    name: eq.name,
+                    inspectionId: id,
+                    draft: selected['status'] == 'DRAFT')));
+            return;
+          }
+          if (!['DRAFT', 'SIGNED'].contains(selected['status'])) {
+            throw Exception(
+                'Обследование утверждено. Для него доступен просмотр PDF.');
+          }
+          _recentService.addRecent(
+              assignmentId: assignment.id,
+              equipmentId: eq.id,
+              title: assignment.equipmentName);
+          await _openInspectionScreen(
+              equipment: eq,
+              assignmentId: assignment.id,
+              assignmentType: assignment.assignmentType,
+              existingInspectionId: id,
+              initialReportFormId:
+                  selected['data']['report_form_id']?.toString() ??
+                      assignment.reportFormId);
+          if (!mounted) return;
+          _loadAssignments();
+          _loadRecent();
         } else if (choice == 'restart') {
           if (mounted) {
             await _openInspectionAfterTemplateChoice(
@@ -874,7 +865,6 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
       }
     } catch (e) {
       if (mounted) {
-        Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Ошибка: $e'),
@@ -916,6 +906,10 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
       asg = _assignments.firstWhere((a) => a.id == item.assignmentId);
     } catch (_) {
       asg = null;
+    }
+    if (asg?.status == 'COMPLETED') {
+      await _startAssignment(asg!);
+      return;
     }
     if (asg != null) {
       await _openInspectionAfterTemplateChoice(

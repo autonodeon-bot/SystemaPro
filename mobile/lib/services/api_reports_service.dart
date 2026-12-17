@@ -8,13 +8,16 @@ mixin ApiReportsMixin on ApiServiceBase {
     final headers = {'Content-Type': 'application/json', 'Authorization': 'Bearer $token'};
     final response = await http.post(Uri.parse('${ApiServiceBase.baseUrl}/api/reports/generate'),
       headers: headers, body: json.encode({'inspection_id': inspectionId,
-        'report_type': 'TECHNICAL_REPORT', 'format': 'pdf', 'skip_validation': true}),
+        'report_type': 'TECHNICAL_REPORT', 'format': 'pdf'}),
     ).timeout(const Duration(minutes: 5));
     if (response.statusCode != 200 && response.statusCode != 201) {
-      final body = json.decode(response.body);
-      throw Exception(body['detail'] ?? 'Не удалось сформировать PDF');
+      final message = response.headers['content-type']?.contains('json') == true
+          ? json.decode(utf8.decode(response.bodyBytes)) : null;
+      throw Exception(message is Map && message['detail'] != null
+          ? message['detail'] : 'Не удалось сформировать PDF (HTTP ${response.statusCode})');
     }
-    final reportId = json.decode(response.body)['id'];
+    final reportId = json.decode(utf8.decode(response.bodyBytes))['id'];
+    if (reportId is! String || reportId.isEmpty) throw Exception('Сервер не вернул номер отчёта.');
     final pdf = await http.get(Uri.parse('${ApiServiceBase.baseUrl}/api/reports/$reportId/download?format=pdf'),
       headers: headers).timeout(ApiServiceBase.requestTimeout);
     if (pdf.statusCode != 200 || pdf.bodyBytes.length < 4 ||

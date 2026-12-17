@@ -1,3 +1,4 @@
+import 'package:printing/printing.dart';
 import '../theme/app_colors.dart';
 import '../widgets/inspection/inspection_section_navigator.dart';
 import '../data/report_field_schema.dart';
@@ -11,7 +12,6 @@ import 'package:intl/intl.dart' as intl;
 import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:http/http.dart' as http;
 import '../services/auth_service.dart';
@@ -38,7 +38,6 @@ import '../services/image_resize_service.dart';
 import '../services/last_values_service.dart';
 import '../services/checklist_pdf_service.dart';
 import '../services/inspection_validation_service.dart';
-import 'package:printing/printing.dart';
 import '../data/checklist_constants.dart';
 import '../widgets/inspection/inspection_form_fields.dart';
 import '../widgets/inspection/inspection_general_info_section.dart';
@@ -57,6 +56,7 @@ import '../widgets/inspection/inspection_conclusion_section.dart';
 import '../widgets/inspection/inspection_report_fields_section.dart';
 import '../widgets/inspection/inspection_profile_fields_section.dart';
 import 'image_annotation_screen.dart';
+import 'inspection_pdf_screen.dart';
 
 class VesselInspectionScreen extends StatefulWidget {
   final Equipment equipment;
@@ -276,10 +276,15 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
           final serverGeometry = _checklist.baseVesselScheme?.geometry;
           final hadLocal = await _loadLocalPendingIfExists();
           final localGeometry = _checklist.baseVesselScheme?.geometry;
-          final pendingGeometry = hadLocal && localGeometry != null &&
-              (serverGeometry == null || serverGeometry['operation_id'] != localGeometry['operation_id']);
-          updateShellPointNumbers(_checklist, baseRevision: pendingGeometry
-              ? localGeometry['base_revision'] as int? : null);
+          final pendingGeometry = hadLocal &&
+              localGeometry != null &&
+              (serverGeometry == null ||
+                  serverGeometry['operation_id'] !=
+                      localGeometry['operation_id']);
+          updateShellPointNumbers(_checklist,
+              baseRevision: pendingGeometry
+                  ? localGeometry['base_revision'] as int?
+                  : null);
           if (openingSaved || hadLocal || restoredServer)
             await _renderSavedGeometry();
           if (!hadLocal &&
@@ -325,33 +330,54 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
     }
   }
 
-  /// Server paths are not local files. Rebuild editable v2 snapshots on device.
+  Future<File?> _loadSavedImage(String? path, String key) async {
+    if (path == null || path.isEmpty) return null;
+    final match = RegExp(
+            r'^/(?:app/)?uploads/questionnaire_documents/([0-9a-fA-F-]{36})/([a-zA-Z0-9_.-]+\.(?:jpe?g|png|webp|JPG|JPEG|PNG|WEBP))$')
+        .firstMatch(path);
+    if (match == null) return File(path).existsSync() ? File(path) : null;
+    final dir = await getApplicationDocumentsDirectory();
+    final folder = Directory('${dir.path}/inspection_images/${match[1]}');
+    final file = File('${folder.path}/${match[2]}');
+    if (file.existsSync() && file.lengthSync() > 0) return file;
+    try {
+      final token = await AuthService().getToken();
+      if (token == null || token.isEmpty) return null;
+      final response = await http.get(
+          Uri.parse(
+              '${ApiService.baseUrl}/api/questionnaires/${match[1]}/documents/$key/download'),
+          headers: {
+            'Authorization': 'Bearer $token'
+          }).timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200 || response.bodyBytes.isEmpty) return null;
+      final codec =
+          await ui.instantiateImageCodec(response.bodyBytes, targetWidth: 48);
+      codec.dispose();
+      await folder.create(recursive: true);
+      await file.writeAsBytes(response.bodyBytes, flush: true);
+      return file;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Legacy drawings have a server photo even when no editable geometry exists.
   Future<void> _renderSavedGeometry() async {
     final raw = _checklist.baseVesselScheme?.geometry;
-    if (raw?['schema_version'] != 2) return;
+    _factoryPlatePhoto ??= await _loadSavedImage(
+        _checklist.factoryPlatePhoto, 'factory_plate_photo');
+    if (raw?['schema_version'] != 2) {
+      _controlSchemeImage ??= await _loadSavedImage(
+          _checklist.controlSchemeImage ??
+              _checklist.baseVesselScheme?.imagePath,
+          'control_scheme_image');
+      return;
+    }
     try {
       final model = VesselGeometry.load(raw);
       final dir = await getApplicationDocumentsDirectory();
       final folder = Directory('${dir.path}/vessel_saved_${_inspectionId}');
       await folder.create(recursive: true);
-      final plate = _checklist.factoryPlatePhoto;
-      if (plate != null &&
-          (plate.startsWith('/app/uploads/') ||
-              plate.startsWith('/uploads/'))) {
-        final relative = plate.startsWith('/app/') ? plate.substring(4) : plate;
-        final token = await AuthService().getToken();
-        final response = await http
-            .get(Uri.parse('${ApiService.baseUrl}$relative'), headers: {
-          if (token != null) 'Authorization': 'Bearer $token'
-        }).timeout(const Duration(seconds: 20));
-        if (response.statusCode == 200 &&
-            (response.headers['content-type'] ?? '').startsWith('image/')) {
-          final file = File('${folder.path}/factory_plate.png');
-          await file.writeAsBytes(response.bodyBytes);
-          _factoryPlatePhoto = file;
-          _checklist.factoryPlatePhoto = file.path;
-        }
-      }
       for (final partId in <String?>[
         null,
         ...model.parts.map((p) => p['id'] as String)
@@ -379,7 +405,7 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
           for (final view in raw!['views'] as List) {
             if (view['part_id'] == partId ||
                 (view['kind'] == 'part_detail' &&
-                 (view['part_ids'] as List?)?.firstOrNull == partId)) {
+                    (view['part_ids'] as List?)?.firstOrNull == partId)) {
               view['image_path'] = file.path;
             }
           }
@@ -1278,8 +1304,10 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
               data = Map<String, dynamic>.from(cd);
               pending = {
                 'data': data,
-                'inspection_id': draft['inspection_id'] ?? pending?['inspection_id'],
-                'source_revision': draft['source_revision'] ?? pending?['source_revision'],
+                'inspection_id':
+                    draft['inspection_id'] ?? pending?['inspection_id'],
+                'source_revision':
+                    draft['source_revision'] ?? pending?['source_revision'],
                 'verification_equipment_ids': data['additional_data'] is Map
                     ? (data['additional_data']
                         as Map)['verification_equipment_ids']
@@ -2126,7 +2154,46 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
   }
 
   Future<void> _openSchemeConstructor() async {
+    if (_isSubmitting) return;
+    final previous = _checklist.baseVesselScheme?.geometry;
+    final isLegacy = previous?['schema_version'] != 2;
+    final reference = isLegacy ? _controlSchemeImage : null;
+    if (isLegacy &&
+        (previous != null ||
+            _checklist.controlSchemeImage != null ||
+            reference != null)) {
+      final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+                  title: Text(previous == null
+                      ? 'Создать чертёж по изображению?'
+                      : 'Открыть прежний чертёж?'),
+                  content: SingleChildScrollView(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    if (reference != null)
+                      Image.file(reference,
+                          height: 155,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, error, stack) =>
+                              const Text('Изображение недоступно')),
+                    Text(previous == null
+                        ? 'В работе сохранена только картинка. Разместите элементы вручную и сверьте замеры. Новая схема заменит прежнюю после применения.'
+                        : 'Проверьте размеры, швы и привязки замеров после переноса. Новая схема сохранится после применения.'),
+                  ])),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Отмена')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Открыть конструктор'))
+                  ]));
+      if (proceed != true || !mounted) return;
+    }
     try {
+      _syncFormFieldsToChecklist();
+      _syncManualEquipmentToChecklist();
+      _syncObjectPhotosToChecklist();
       await _syncService.saveEquipmentOffline([widget.equipment]);
       await _autoSaveService.saveDraft(
         equipmentId: widget.equipment.id,
@@ -2162,7 +2229,8 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
                   'source_index': i
                 }
             ],
-            initialGeometry: _checklist.baseVesselScheme?.geometry,
+            initialGeometry: previous,
+            referenceImage: reference,
             initialOrientation:
                 _checklist.orientation ?? _checklist.constructionType,
             initialEquipmentKind: typeCode,
@@ -2177,7 +2245,8 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
                   match = record;
                   break;
                 }
-                if (_inspectionId == null && widget.assignmentId != null &&
+                if (_inspectionId == null &&
+                    widget.assignmentId != null &&
                     (record['assignment_id'] ??
                                 record['data']?['assignment_id'])
                             ?.toString() ==
@@ -2188,9 +2257,12 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
               final data = match?['data'];
               final base = data is Map ? data['base_vessel_scheme'] : null;
               final geometry = base is Map ? base['geometry'] : null;
-              return geometry is Map
-                  ? Map<String, dynamic>.from(geometry)
-                  : _checklist.baseVesselScheme?.geometry;
+              if (geometry is Map && geometry['schema_version'] == 2) {
+                return Map<String, dynamic>.from(geometry);
+              }
+              // Legacy geometry is converted locally. The inspection revision
+              // still guards the first v2 upload against concurrent changes.
+              return null;
             },
           ),
         ),
@@ -2217,6 +2289,7 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
       }
       setState(() {
         _controlSchemeImage = File(persisted);
+        _documentFiles['control_scheme_image'] = persisted;
         _checklist.controlSchemeImage = persisted;
         _checklist.orientation = result.orientation;
         _checklist.baseVesselScheme = BaseVesselScheme()
@@ -2865,7 +2938,7 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
       'Оборудование для поверок: ${_selectedEquipmentIds.length + _manualVerificationEquipment.length}',
     ].join('\n');
 
-    final ok = await showDialog<bool>(
+    final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Подписать и завершить?'),
@@ -2885,7 +2958,7 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
                         style: const TextStyle(color: Colors.orange))),
               const SizedBox(height: 12),
               const Text(
-                'После синхронизации задание будет отмечено как выполненное. Вы сможете сформировать отчёт в веб-версии.',
+                'Для отчёта сразу отправим подписанное обследование на сервер. Без связи выберите отправку позже.',
                 style: TextStyle(fontSize: 12, color: Colors.grey),
               ),
             ],
@@ -2893,19 +2966,26 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Отмена')),
-          ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Подписать')),
+              onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, 'later'),
+              child: const Text('Подписать и отправить позже')),
+          FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, 'pdf'),
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              label: const Text('Подписать и открыть PDF')),
         ],
       ),
     );
 
-    if (ok != true) return;
+    if (action == null || !mounted) return;
 
     setState(() => _isSubmitting = true);
     try {
+      await _autoSaveInFlight;
+      _ensureDocumentIdentity();
+      final documentId =
+          _checklist.additionalData!['_client_document_id'].toString();
       await _syncService.saveInspectionOffline(
         inspectionId: _inspectionId,
         sourceRevision: _sourceRevision,
@@ -2944,17 +3024,20 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
       );
       await _autoSaveService.deleteDraft(draftKey);
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+      if (!mounted) return;
+      _hasUnsavedChanges = false;
+      if (action == 'pdf') {
+        final sync = _syncService;
+        await Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => InspectionPdfScreen(
+                name: widget.equipment.name,
+                upload: () => sync.sendSignedForReport(documentId))));
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text(
-                'Чек-лист подписан локально. Отправка на сервер при синхронизации.'),
-            backgroundColor: Colors.green,
-            duration: Duration(seconds: 3),
-          ),
-        );
-        context.pop(true);
+                'Обследование подписано. Отправьте его через «Синхронизация».')));
       }
+      if (mounted) context.pop(true);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2971,6 +3054,13 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
 
   Future<void> _previewServerPdf() async {
     if (_isSubmitting) return;
+    if (_inspectionId != null) {
+      // Never replace a signed inspection with a draft during preview.
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => InspectionPdfScreen(
+              name: widget.equipment.name, inspectionId: _inspectionId)));
+      return;
+    }
     setState(() => _isSubmitting = true);
     String? archive;
     try {
@@ -3006,19 +3096,12 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
       await DatabaseService.acknowledgeInspectionUpload(draft,
           serverRevision: _sourceRevision, serverInspectionId: inspectionId);
       _inspectionId = inspectionId;
-      final bytes = Uint8List.fromList(
-          await _apiService.generateInspectionPdf(inspectionId));
       if (!mounted) return;
       await Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => Scaffold(
-                appBar: AppBar(title: const Text('Предпросмотр отчёта')),
-                body: SafeArea(
-                    child: PdfPreview(
-                        build: (_) async => bytes,
-                        canChangePageFormat: false,
-                        canChangeOrientation: false,
-                        pdfFileName: 'report-draft.pdf')),
-              )));
+          builder: (_) => InspectionPdfScreen(
+              name: widget.equipment.name,
+              inspectionId: inspectionId,
+              draft: true)));
     } catch (e) {
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -3209,6 +3292,7 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
         appBar: AppBar(
           toolbarHeight:
               MediaQuery.textScalerOf(context).scale(36).clamp(56.0, 96.0),
+          titleSpacing: 4,
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -3240,7 +3324,11 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
                         strokeWidth: 2, color: AppColors.onSurface(context))),
               )
             else ...[
-              // Навигация по разделам — по нажатию, не автоматически
+              IconButton(
+                icon: const Icon(Icons.architecture_outlined),
+                tooltip: 'Открыть чертёж',
+                onPressed: _openSchemeConstructor,
+              ),
               IconButton(
                 icon: const Icon(Icons.list_alt_outlined, size: 22),
                 tooltip: 'Разделы отчёта',
@@ -3248,17 +3336,15 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
               ),
               PopupMenuButton<String>(
                 tooltip: 'Дополнительные действия',
-                onSelected: (value) => value == 'constructor'
-                    ? _openSchemeConstructor()
-                    : value == 'server-pdf'
-                        ? _previewServerPdf()
-                        : _exportToPdf(),
+                onSelected: (value) => value == 'server-pdf'
+                    ? _previewServerPdf()
+                    : _exportToPdf(),
                 itemBuilder: (_) => [
-                  const PopupMenuItem(
-                      value: 'constructor', child: Text('Конструктор схемы')),
-                  const PopupMenuItem(
+                  PopupMenuItem(
                       value: 'server-pdf',
-                      child: Text('Сохранить на сервер и открыть PDF')),
+                      child: Text(_inspectionId == null
+                          ? 'Сохранить на сервер и открыть PDF'
+                          : 'Открыть PDF серверной версии')),
                   const PopupMenuItem(
                       value: 'pdf', child: Text('Экспорт черновика в PDF')),
                 ],

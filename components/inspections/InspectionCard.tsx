@@ -2,7 +2,7 @@
 import { Package, Calendar, FileText, MapPin, Eye, Trash2, CheckCircle2, Building2 } from 'lucide-react';
 import type { Inspection } from './types';
 import InspectionStatusBadge from './InspectionStatusBadge';
-import { formatInspectionDate, inspectionHierarchySubtitle, inspectionTypeLabel } from './inspectionUtils';
+import { formatInspectionDate, inspectionDrawing, inspectionHierarchySubtitle, inspectionTypeLabel } from './inspectionUtils';
 
 interface InspectionCardProps {
   inspection: Inspection;
@@ -23,6 +23,7 @@ const InspectionCard: React.FC<InspectionCardProps> = ({
   onApprove,
   onDelete,
 }) => {
+  const drawing = inspectionDrawing(insp.data);
   const hierarchy = inspectionHierarchySubtitle(insp);
 
   return (
@@ -49,6 +50,11 @@ const InspectionCard: React.FC<InspectionCardProps> = ({
             <span className="inline-flex items-center px-2 py-1 rounded text-xs font-medium border border-accent/30 text-accent bg-accent/10">
               {inspectionTypeLabel(insp.inspection_type)}
             </span>
+            {drawing.label && (
+              <span className="rounded border border-app-line px-2 py-1 text-xs text-app-text2 bg-app-soft">
+                {drawing.label}
+              </span>
+            )}
           </div>
           {hierarchy && (
             <p className="text-xs text-app-text3 mb-2 flex items-center gap-1">
@@ -56,7 +62,7 @@ const InspectionCard: React.FC<InspectionCardProps> = ({
               {hierarchy}
             </p>
           )}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-x-4 gap-y-2 break-words text-sm">
             {insp.equipment_location && (
               <div className="flex items-center gap-2 text-app-text3">
                 <MapPin size={14} />
@@ -109,10 +115,10 @@ const InspectionCard: React.FC<InspectionCardProps> = ({
               e.stopPropagation();
               onOpenDetails(insp);
             }}
-            className="p-2 text-app-text3 hover:text-accent hover:bg-app-soft rounded transition-colors"
+            className="inline-flex items-center gap-1.5 p-2 text-sm text-accent hover:bg-app-soft rounded transition-colors"
             title="Просмотр деталей"
           >
-            <Eye size={20} />
+            <Eye size={18} /> Открыть
           </button>
         </div>
       </div>

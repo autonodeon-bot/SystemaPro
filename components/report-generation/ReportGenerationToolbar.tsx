@@ -34,19 +34,19 @@ const ReportGenerationToolbar = ({
   onSearchTermChange,
   onResetFilters,
 }: ReportGenerationToolbarProps) => (
-  <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4">
-    <div className="flex items-center gap-3">
-      <h1 className="text-xl md:text-2xl font-bold text-app-text">Генерация отчетов и экспертиз</h1>
+  <div className="flex flex-col gap-4">
+    <div className="flex flex-wrap justify-between items-center gap-3">
+      <h1 className="text-xl md:text-2xl font-bold text-app-text">Отчёты и экспертизы</h1>
       <button
         type="button"
         onClick={() => navigate('/report-templates')}
         className="px-3 py-2 rounded-lg bg-app-soft hover:bg-app-softer text-app-text text-xs md:text-sm font-bold"
         title="Перейти в редактор макетов отчетов"
       >
-        Редактор отчетов
+        Редактор шаблонов
       </button>
     </div>
-    <div className="flex flex-col md:flex-row items-start md:items-center gap-4">
+    <div className="flex flex-wrap items-center gap-3">
       <label className="flex items-center gap-2 text-sm text-app-text2 cursor-pointer">
         <input
           type="checkbox"
@@ -57,7 +57,7 @@ const ReportGenerationToolbar = ({
         <span>Показать архивные</span>
       </label>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-end gap-2">
         <select
           value={filterReportType}
           onChange={(e) => onFilterReportTypeChange(e.target.value)}
@@ -83,7 +83,6 @@ const ReportGenerationToolbar = ({
         </select>
 
         <label className="flex flex-col gap-1 text-xs text-app-text3"><span>Дата от</span>
-        <label className="flex flex-col gap-1 text-xs text-app-text3"><span>Дата до</span>
         <input
           type="date"
           value={filterDateFrom}
@@ -94,8 +93,7 @@ const ReportGenerationToolbar = ({
           className="px-3 py-2 bg-app-panel border border-app-line rounded-lg text-app-text text-sm"
         />
         </label>
-        </label>
-
+        <label className="flex flex-col gap-1 text-xs text-app-text3"><span>Дата до</span>
         <input
           type="date"
           value={filterDateTo}
@@ -105,6 +103,7 @@ const ReportGenerationToolbar = ({
           placeholder="Дата до"
           className="px-3 py-2 bg-app-panel border border-app-line rounded-lg text-app-text text-sm"
         />
+        </label>
         <button
           type="button"
           onClick={onResetFilters}
@@ -114,7 +113,7 @@ const ReportGenerationToolbar = ({
         </button>
       </div>
 
-      <div className="relative w-full md:w-64">
+      <div className="relative w-full md:flex-1 md:min-w-64">
         <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-app-text3" size={20} />
         <input
           type="text"

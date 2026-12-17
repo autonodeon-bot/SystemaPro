@@ -83,6 +83,7 @@ String _conflictDescription(dynamic value, dynamic other) {
 }
 
 class VesselConstructorV2Screen extends StatefulWidget {
+  final File? referenceImage;
   final Map<String, dynamic>? initialGeometry;
   final String orientation, equipmentKind, draftKey;
   final String? formId;
@@ -92,6 +93,7 @@ class VesselConstructorV2Screen extends StatefulWidget {
   final Future<Map<String, dynamic>?> Function()? reloadAppliedGeometry;
   const VesselConstructorV2Screen(
       {super.key,
+      this.referenceImage,
       this.initialGeometry,
       this.orientation = 'vertical',
       this.equipmentKind = 'vessel',
@@ -2782,8 +2784,17 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                   },
                   child: Scaffold(
                     appBar: AppBar(
-                        title: const Text('Конструктор сосуда'),
+                        title: const Text('Конструктор сосуда',maxLines:1,overflow:TextOverflow.ellipsis),
                         actions: [
+                          if (widget.referenceImage != null)
+                            IconButton(tooltip:'Исходная схема',icon:const Icon(Icons.image_outlined),
+                              onPressed:()=>showDialog<void>(context:context,builder:(ctx)=>Dialog(
+                                child:Column(mainAxisSize:MainAxisSize.min,children:[
+                                  Flexible(child:InteractiveViewer(maxScale:8,child:Image.file(widget.referenceImage!,
+                                    errorBuilder:(_,error,stack)=>const Text('Исходная схема недоступна')))),
+                                  TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Закрыть')),
+                                ])))),
+
                           IconButton(
                               tooltip: 'Инструменты чертежа',
                               onPressed: ready ? showTools : null,

@@ -547,11 +547,12 @@ class InspectionSurveyCardSection extends StatelessWidget {
               style:
                   TextStyle(color: AppColors.mutedText(context), fontSize: 14)),
           const SizedBox(height: 8),
-          if (!isFactoryPlate && image != null && onOpenSchemeConstructor != null)
+          if (!isFactoryPlate && onOpenSchemeConstructor != null)
             OutlinedButton.icon(
               onPressed: onOpenSchemeConstructor,
               icon: const Icon(Icons.architecture),
-              label: const Text('Редактировать чертёж'),
+              label: Text(checklist.baseVesselScheme?.geometry != null
+                  ? 'Редактировать чертёж' : image != null ? 'Создать чертёж по изображению' : 'Конструктор схемы'),
             ),
           if (image != null)
             GestureDetector(
@@ -596,7 +597,7 @@ class InspectionSurveyCardSection extends StatelessWidget {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: Image.file(image, fit: BoxFit.cover),
+                  child: Image.file(image, fit: isFactoryPlate ? BoxFit.cover : BoxFit.contain),
                 ),
               ),
             )
@@ -725,26 +726,6 @@ class InspectionSurveyCardSection extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (onOpenSchemeConstructor != null) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: onOpenSchemeConstructor,
-                        icon: const Icon(Icons.architecture,
-                            color: kInspectionAccentBlue, size: 20),
-                        label: const Text('Конструктор схемы',
-                            style: TextStyle(
-                                color: kInspectionAccentBlue,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13)),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: kInspectionAccentBlue),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                        ),
-                      ),
-                    ),
-                  ],
                   if (onOpenUzkZones != null || onOpenMpkZones != null) ...[
                     const SizedBox(height: 8),
                     Row(

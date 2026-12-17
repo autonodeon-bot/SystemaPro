@@ -14,7 +14,10 @@ import InspectionsFiltersBar, { type InspectionsGroupBy } from '../components/in
 import InspectionsListView from '../components/inspections/InspectionsListView';
 import InspectionDetailModal from '../components/inspections/InspectionDetailModal';
 
+import { inspectionDrawing, type DrawingFilter } from '../components/inspections/inspectionUtils';
+
 const InspectionsList = () => {
+  const [drawingFilter, setDrawingFilter] = useState<DrawingFilter>('all');
   const { user } = useAuth();
   const [inspections, setInspections] = useState<Inspection[]>([]);
   const [equipment, setEquipment] = useState<Equipment[]>([]);
@@ -413,6 +416,7 @@ const InspectionsList = () => {
   };
 
   const filteredInspections = inspections.filter((insp) => {
+    if (drawingFilter !== 'all' && inspectionDrawing(insp.data).kind !== drawingFilter) return false;
     if (!searchTerm.trim()) return true;
     const term = searchTerm.toLowerCase();
     return (
@@ -566,7 +570,8 @@ const InspectionsList = () => {
         </div>
       </div>
 
-      <label className="flex flex-wrap items-center gap-3 text-app-text">
+      <div className="flex flex-wrap items-center gap-3 text-app-text">
+      <label className="flex flex-wrap items-center gap-2">
         Показывать обследования
         <select aria-label="Показывать обследования" value={archiveState}
           onChange={(event)=>{setArchiveState(event.target.value as typeof archiveState);setSelectedInspections(new Set());}}
@@ -576,6 +581,21 @@ const InspectionsList = () => {
           <option value="all">Все, включая архив</option>
         </select>
       </label>
+      <label className="flex flex-wrap items-center gap-2">
+        Схема
+        <select aria-label="Вид схемы" value={drawingFilter}
+          onChange={event => {
+            setDrawingFilter(event.target.value as DrawingFilter);
+            setSelectedInspections(new Set());
+          }}
+          className="bg-app-panel border border-app-line rounded-lg px-3 py-2 max-w-full">
+          <option value="all">Любая</option>
+          <option value="editable">Есть чертёж</option>
+          <option value="photo">Только фото</option>
+          <option value="none">Без схемы</option>
+        </select>
+      </label>
+      </div>
       <InspectionsFiltersBar
         archiveActionLabel={archiveState === 'archived' ? 'Вернуть из архива' : 'Отправить в архив'}
         selectedCount={selectedInspections.size}

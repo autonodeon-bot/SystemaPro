@@ -13,11 +13,9 @@ Future<InspectionStartSelection?> showTechnicalReportFormSelectDialog(
   await TechnicalReportFormRegistry.ensureLoaded();
   if (!context.mounted) return null;
   final forms = TechnicalReportFormRegistry.forms;
-  final suggested = initialFormId ??
-      TechnicalReportFormRegistry.suggestFormId(equipment);
-  var selectedId = forms.any((f) => f.id == suggested)
-      ? suggested
-      : 'to-1';
+  final suggested =
+      initialFormId ?? TechnicalReportFormRegistry.suggestFormId(equipment);
+  var selectedId = forms.any((f) => f.id == suggested) ? suggested : 'to-1';
   final queryController = TextEditingController();
 
   return showDialog<InspectionStartSelection>(
@@ -123,8 +121,9 @@ Future<InspectionStartSelection?> showTechnicalReportFormSelectDialog(
                 dialogContext,
                 InspectionStartSelection(
                   reportFormId: selectedId,
-                  inspectionType: TechnicalReportFormRegistry
-                      .inspectionTypeFromAssignment(assignmentType),
+                  inspectionType:
+                      TechnicalReportFormRegistry.inspectionTypeFromAssignment(
+                          assignmentType),
                 ),
               ),
               child: const Text(
@@ -144,22 +143,29 @@ Future<String?> showCompletedAssignmentChoiceDialog(BuildContext context) {
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: const Text('Задание выполнено'),
-      content: const Text(
-        'Это задание уже выполнено. Что вы хотите сделать?',
-      ),
+      contentPadding: const EdgeInsets.symmetric(vertical: 12),
+      content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(
+            leading: const Icon(Icons.edit_outlined),
+            title: const Text('Внести изменения'),
+            subtitle: const Text('Обследование и чертёж'),
+            onTap: () => Navigator.pop(dialogContext, 'edit')),
+        ListTile(
+            leading: const Icon(Icons.picture_as_pdf_outlined),
+            title: const Text('Сформировать PDF'),
+            subtitle: const Text('По данным на сервере'),
+            onTap: () => Navigator.pop(dialogContext, 'pdf')),
+        const Divider(),
+        ListTile(
+            leading: const Icon(Icons.restart_alt),
+            title: const Text('Пройти заново'),
+            onTap: () => Navigator.pop(dialogContext, 'restart')),
+      ])),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(dialogContext, 'edit'),
-          child: const Text('Внести изменения'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext, 'restart'),
-          child: const Text('Пройти заново'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('Отмена'),
-        ),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Отмена'))
       ],
     ),
   );

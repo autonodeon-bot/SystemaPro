@@ -296,10 +296,11 @@ export const SYSTEM_SIDEBAR_BADGE_LETTER = 'М';
 export const SYSTEM_SIDEBAR_TITLE_AFTER_BADGE = 'онитор';
 
 /** Дата актуализации блока «Что нового» и верхних записей changelog (ДД.ММ.ГГГГ). */
-export const RELEASE_NOTES_DATE = '02.12.2026';
+export const RELEASE_NOTES_DATE = '17.12.2026';
 
 /** Краткий список последних заметных изменений для дашборда (обновлять вместе с релизом). */
 export const DASHBOARD_WHATS_NEW_ITEMS: readonly string[] = [
+  'На телефоне можно открыть PDF сразу после подписи. В завершённом задании выберите обследование с чертежом по дате и нажмите на значок циркуля.',
   'На обечайках точки УЗТ нумеруются по строкам. На крышке люка сохраняется размещение точек, на днищах можно перемещать и переименовывать швы.',
   'Конструктор 3.8.0+90: проверка геометрии, объединение серверных изменений, быстрые свойства, множественный выбор и PDF-предпросмотр.',
   'Конструктор 3.7.46+89: сохранённая схема, единый отсчёт Visio, перпендикулярные точки и обход штуцеров.',
@@ -352,8 +353,8 @@ export const ASSIGNMENT_TYPE_SELECT_OPTIONS: { value: string; label: string }[] 
 ];
 
 // Версия мобильного APK, который реально лежит по MOBILE_APK_URL
-export const MOBILE_APP_VERSION = '3.8.4';
-export const MOBILE_APP_BUILD = '94';
+export const MOBILE_APP_VERSION = '3.8.5';
+export const MOBILE_APP_BUILD = '95';
 
 /** URL скачивания мобильного APK. В dev можно задать VITE_MOBILE_APK_URL в .env */
 export const MOBILE_APK_URL =

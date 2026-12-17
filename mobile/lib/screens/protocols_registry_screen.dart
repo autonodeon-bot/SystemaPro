@@ -7,6 +7,10 @@ import '../theme/app_colors.dart';
 import 'quick_control_screen.dart';
 import 'new_ndk_protocol_screen.dart';
 import 'custom_protocol_screen.dart';
+import 'inspection_pdf_screen.dart';
+import '../services/sync_service.dart';
+import '../widgets/assignments/saved_inspection_picker.dart';
+import 'package:go_router/go_router.dart';
 
 /// Экран реестра протоколов/актов (П.1.2 + П.1.3)
 /// Показывает:
@@ -91,6 +95,7 @@ class _ProtocolsRegistryScreenState extends State<ProtocolsRegistryScreen>
                 .toString(),
             'status': status == 'DRAFT' ? 'черновик (сервер)' : 'завершён',
             'source': 'server_inspection',
+            'inspection': row,
           });
         }
       } catch (_) {}
@@ -168,15 +173,53 @@ class _ProtocolsRegistryScreenState extends State<ProtocolsRegistryScreen>
         break;
 
       default:
-        // Акт НДТ сосуда — требует Equipment, показываем уведомление
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Для открытия НДТ-акта перейдите в «Оборудование» и выберите объект',
-            ),
-            duration: Duration(seconds: 4),
-          ),
-        );
+        _editInspection(draft, local:true);
+    }
+  }
+
+  Future<void> _editInspection(Map<String,dynamic> row,{bool local=false}) async {
+    final id = row['equipment_id']?.toString();
+    if (id == null || id.isEmpty) return;
+    try {
+      final raw = local ? row['checklist_data'] : row['data'];
+      final data = raw is Map ? raw : const {};
+      final assignment = (row['assignment_id'] ?? data['assignment_id'])?.toString();
+      final saved = (await SyncService().getOfflineEquipment()).where((e)=>e.id==id).firstOrNull;
+      final equipment = saved ?? await (assignment != null && assignment.isNotEmpty
+          ? _apiService.getAssignmentEquipment(assignment) : _apiService.getEquipmentById(id));
+      if (!mounted) return;
+      if (equipment.id != id) throw StateError('Проверьте оборудование в задании.');
+      await context.push('/inspection',extra:{
+        'equipment':equipment,
+        'assignmentId':assignment,
+        'existingInspectionId':local?row['inspection_id']:row['id'],
+        'inspectionType':row['inspection_type']??data['inspection_type'],
+        'reportFormId':data['report_form_id'],
+      });
+      if(mounted) await _loadData();
+    } catch (e) {
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Не удалось открыть обследование. Проверьте доступ к оборудованию и сеть. $e')));
+    }
+  }
+
+  Future<void> _inspectionActions(Map<String,dynamic> item) async {
+    final row = item['inspection'] as Map<String,dynamic>;
+    final data = row['data'];
+    final edit = await showModalBottomSheet<bool>(context:context,showDragHandle:true,
+      builder:(ctx)=>SafeArea(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        ListTile(title:Text(item['object']),subtitle:Text('${_formatDate(item['date'])} · ${row['id'].toString().split('-').first}')),
+        if (['DRAFT','SIGNED'].contains(row['status']) && data is Map)
+          ListTile(leading:const Icon(Icons.edit_outlined),title:const Text('Открыть обследование'),
+            subtitle:Text(drawingLabel(data)),onTap:()=>Navigator.pop(ctx,true)),
+        ListTile(leading:const Icon(Icons.picture_as_pdf_outlined),title:const Text('Сформировать PDF'),
+          subtitle:const Text('По сохранённым данным сервера'),onTap:()=>Navigator.pop(ctx,false)),
+      ]))));
+    if (!mounted || edit == null) return;
+    if (edit) {
+      await _editInspection(row);
+    } else {
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>InspectionPdfScreen(
+        inspectionId: row['id'].toString(), name:item['object'],draft:row['status']=='DRAFT')));
     }
   }
 
@@ -536,14 +579,7 @@ class _ProtocolsRegistryScreenState extends State<ProtocolsRegistryScreen>
               );
             }
           } else if (item['source'] == 'server_inspection') {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Обследование на сервере. Отчёт можно сформировать в веб-версии → Генерация отчётов.',
-                ),
-                duration: Duration(seconds: 5),
-              ),
-            );
+            await _inspectionActions(item);
           }
         },
         onDelete: (item) {
@@ -563,8 +599,10 @@ class _ProtocolsRegistryScreenState extends State<ProtocolsRegistryScreen>
     required void Function(Map<String, dynamic>) onDelete,
     bool showDelete = false,
   }) {
-    return Column(
-      children: [
+    return LayoutBuilder(builder:(context,constraints) {
+      final compact = constraints.maxWidth < 590 || MediaQuery.textScalerOf(context).scale(12)>15;
+      return Column(children:[
+        if (!compact)
         // Шапка таблицы
         Container(
           decoration: const BoxDecoration(
@@ -628,6 +666,21 @@ class _ProtocolsRegistryScreenState extends State<ProtocolsRegistryScreen>
               final isCompleted = statusLabel == 'завершён';
               final statusColor = isCompleted ? AppColors.success : AppColors.warning;
               final isDraft = item['source'] == 'draft';
+              if (compact) {
+                final data = item['inspection']?['data'];
+                return ListTile(
+                  title: Text(item['object'] ?? '', maxLines:2,overflow:TextOverflow.ellipsis,
+                    style:const TextStyle(color:AppColors.textPrimary,fontWeight:FontWeight.w600,fontSize:14)),
+                  subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                    Text("${_formatDate(item['date'])} · ${item['type']}",style:const TextStyle(color:AppColors.textSecondary,fontSize:12)),
+                    Text([statusLabel, if (data is Map) drawingLabel(data)].join(' · '),
+                      style:TextStyle(color:statusColor,fontSize:12)),
+                  ]),
+                  trailing:showDelete && isDraft
+                    ? IconButton(tooltip:'Удалить черновик',icon:const Icon(Icons.delete_outline,color:AppColors.danger),onPressed:()=>onDelete(item))
+                    : const Icon(Icons.chevron_right,color:AppColors.textSecondary),
+                  onTap:()=>onTap(item));
+              }
               return InkWell(
                 onTap: () => onTap(item),
                 child: Container(
@@ -713,7 +766,7 @@ class _ProtocolsRegistryScreenState extends State<ProtocolsRegistryScreen>
           ),
         ),
       ],
-    );
+    );});
   }
 
   Future<void> _duplicateFromServerItem(Map<String, dynamic> item) async {

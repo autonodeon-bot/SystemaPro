@@ -19,6 +19,29 @@ void main() {
   });
   tearDown(() async => DatabaseService.resetForTest());
 
+  test('PDF uses the accepted signed ID and leaves other drafts alone', () async {
+    final sync = SyncService();
+    for (final key in ['one', 'two']) {
+      final checklist = VesselChecklist()
+        ..reportFormId = 'to-1'
+        ..additionalData = {'_client_document_id': key};
+      await sync.saveInspectionOffline(
+          equipmentId: 'vessel',
+          assignmentId: key,
+          checklist: checklist,
+          inspectionDate: '2026-12-17T10:00:00Z',
+          status: key == 'one' ? 'SIGNED' : 'DRAFT');
+    }
+    final signed = (await sync.getPendingInspections())
+        .singleWhere((row) => row['status'] == 'SIGNED');
+    expect(signed['client_document_id'], 'one');
+    await DatabaseService.acknowledgeInspectionUpload(signed,
+        serverInspectionId: 'accepted', serverRevision: 'rev1');
+    expect(await sync.sendSignedForReport('one'), 'accepted');
+    await expectLater(sync.sendSignedForReport('two'), throwsStateError);
+    expect((await sync.getPendingInspections()).single['assignment_id'], 'two');
+  });
+
   test('a reviewed conflict keeps the edit and rejects a stale confirmation', () async {
     final queued = <String, dynamic>{
       'id': 'queued', 'equipment_id': 'eq', 'timestamp': 'original',
