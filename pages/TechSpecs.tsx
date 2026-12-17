@@ -1,13 +1,15 @@
-﻿import { ARCHITECTURE_SPECS, APP_VERSION, RELEASE_NOTES_DATE } from '../constants';
+import { useRelease } from '../contexts/ReleaseContext';
+﻿import { ARCHITECTURE_SPECS } from '../constants';
 import { Code, Terminal, Database } from 'lucide-react';
 
 const TechSpecs = () => {
+  const { version } = useRelease();
   return (
     <div className="max-w-5xl mx-auto space-y-8">
       <div className="mb-8">
         <h1 className="text-3xl font-bold text-app-text mb-2">Техническая документация платформы</h1>
         <p className="text-app-text3">
-          Версия системы: {APP_VERSION} ({RELEASE_NOTES_DATE})
+          Версия системы: {version}
         </p>
       </div>
 

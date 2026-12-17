@@ -91,6 +91,87 @@ void main() {
         Directory.systemTemp.createTempSync('constructor-actions-').path);
   });
   tearDownAll(DatabaseService.resetForTest);
+  testWidgets('head seam can be picked, dragged, renamed and reopened',
+      (tester) async {
+    final g = VesselGeometry.create();
+    final head = g.parts.first;
+    head['dimensions']['diameter_mm'] = 1000;
+    final id = g.applyLibrary('longitudinal', head['id']);
+    await _open(tester, g, 'head-seam-edit');
+    final layout = _painter(tester).layout;
+    final r = layout.parts[head['id']]!;
+    final box = tester.renderObject<RenderBox>(_drawing);
+    final start = box.localToGlobal(r.center);
+    await tester.tapAt(start);
+    await tester.pumpAndSettle();
+    expect(_painter(tester).selection, id);
+    final selectedCenter = box.localToGlobal(r.center);
+    final end = box.localToGlobal(r.center + Offset(0, r.height * .40));
+    final drag = await tester.startGesture(selectedCenter);
+    await drag.moveTo(end - const Offset(0, 1));
+    await tester.pump();
+    await drag.moveTo(end);
+    await tester.pump();
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(_painter(tester).layout.model.entity(id)!['geometry']['offset_mm'],
+        closeTo(400, 1));
+    await tester.tap(find.text('Свойства'));
+    await tester.pumpAndSettle();
+    await _tool(tester, 'Изменить положение шва');
+    await tester.enterText(
+        find.byWidgetPredicate(
+            (w) => w is TextField && w.decoration?.labelText == 'Обозначение'),
+        'П-17');
+    await tester.enterText(
+        find.byWidgetPredicate((w) =>
+            w is TextField && w.decoration?.labelText == 'От центра, мм'),
+        '-125,5');
+    await tester.tap(find.text('Сохранить'));
+    await tester.pumpAndSettle();
+    await _close(tester);
+    final draft =
+        await tester.runAsync(() => DatabaseService.getDraft('head-seam-edit'));
+    final reopened = VesselGeometry.load(draft!['geometry']);
+    expect(reopened.entity(id)!['designation'], 'П-17');
+    expect(reopened.entity(id)!['geometry']['offset_mm'], -125.5);
+    final detail = VesselDrawingLayout(reopened, vesselSheetSize(reopened),
+        detail: head['id']);
+    final segment = detail.weldLines[id]!;
+    expect(detail.hit((segment.$1 + segment.$2) / 2), contains(id));
+  });
+
+  testWidgets(
+      'cover point edited without a reading survives draft reload and template reuse',
+      (tester) async {
+    final g = VesselGeometry.create();
+    final man = g.addElement(g.shells.first['id'], 'manway')['id'];
+    final cover = g.applyLibrary('cover', man);
+    final point = g.points.firstWhere((p) => p['owner_id'] == cover);
+    final id = point['id'] as String;
+    point['designation'] = 'УЗТ крышки 1';
+    await _open(tester, g, 'cover-point-edit');
+    await _choose(tester, 'УЗТ крышки 1');
+    await tester.tap(find.text('Свойства'));
+    await tester.pumpAndSettle();
+    await _tool(tester, 'Координаты в процентах');
+    await tester.enterText(find.byType(TextFormField).first, '30');
+    await tester.enterText(find.byType(TextFormField).last, '42');
+    await tester.tap(find.text('Сохранить'));
+    await tester.pumpAndSettle();
+    await _close(tester);
+    final draft = await tester
+        .runAsync(() => DatabaseService.getDraft('cover-point-edit'));
+    final reopened = VesselGeometry.load(draft!['geometry']);
+    expect(reopened.applyLibrary('cover', man), cover);
+    reopened.setPointTemplate(cover, 4);
+    reopened.setPointTemplate(cover, 6);
+    final saved = reopened.entity(id)!;
+    expect(saved['placement']['u'], .30);
+    expect(saved['placement']['v'], .42);
+    expect(saved['owner_id'], cover);
+    expect(reopened.points.where((p) => p['owner_id'] == cover), hasLength(6));
+  });
   for (final dark in [false, true]) {
     testWidgets(
         'properties opens for a part and a fitting in ${dark ? 'dark' : 'light'} theme',

@@ -1,8 +1,8 @@
+import { useRelease } from './contexts/ReleaseContext';
 import React, { useState, lazy, Suspense } from 'react';
 import { HashRouter, Routes, Route, NavLink, useLocation, Outlet, Navigate } from 'react-router-dom';
 import { LayoutDashboard, ClipboardList, BookOpen, Settings, Menu, X, FileText, Package, Users, FolderKanban, FileCheck, Award, Sparkles, ListChecks, Smartphone, LogOut, CheckCircle2, Sun, Moon, Shield, Wrench, HelpCircle, Building2, Map, Layers, AlertTriangle, Trash2, Gauge, Image as ImageIcon, Wallet, Network, PenTool } from 'lucide-react';
 import {
-  APP_VERSION,
   APP_HEADER_TITLE,
   SYSTEM_SIDEBAR_BADGE_LETTER,
   SYSTEM_SIDEBAR_TITLE_AFTER_BADGE,
@@ -90,6 +90,7 @@ const SidebarItem = ({ to, icon: Icon, label }: { to: string, icon: any, label: 
 };
 
 const Layout: React.FC = () => {
+  const { version } = useRelease();
   const [isSidebarOpen, setSidebarOpen] = useState(false); // Закрыт по умолчанию на мобильных
   const location = useLocation();
   const { user, logout } = useAuth();
@@ -271,7 +272,7 @@ const Layout: React.FC = () => {
                 className="text-[11px] tabular-nums"
                 style={{ color: 'var(--text-muted)' }}
               >
-                v{APP_VERSION}
+                v{version}
               </span>
             </div>
           </div>

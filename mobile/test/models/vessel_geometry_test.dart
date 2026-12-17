@@ -9,6 +9,45 @@ import 'package:flutter/widgets.dart';
 import 'package:es_td_ngo_mobile/models/vessel_checklist.dart';
 
 void main() {
+  test('old shell readings keep their physical points under row numbering', () {
+    final g = VesselGeometry.create(orientation: 'horizontal');
+    final shell = g.shells.first['id'];
+    g.setPointTemplate(shell, 12);
+    final secondColumnTop = g.points[4], firstColumnSecond = g.points[1];
+    for (var i = 0; i < g.points.length; i++) {
+      g.points[i]['body_number'] = g.points[i]['local_number'] = i + 1;
+    }
+    final original = VesselGeometry.copy(secondColumnTop['placement']);
+    final checklist = VesselChecklist()
+      ..baseVesselScheme = (BaseVesselScheme()..geometry = g.data);
+    final primary =
+        ThicknessMeasurement(location: 'Обечайка 1', sectionNumber: '5')
+          ..schemePointId = secondColumnTop['id']
+          ..thickness = 9.3;
+    final other =
+        ThicknessMeasurement(location: 'Обечайка 1', sectionNumber: '2')
+          ..schemePointId = firstColumnSecond['id']
+          ..thickness = 9.7;
+    checklist.thicknessMeasurements.add(primary);
+    checklist.uztSchemes
+        .add(UztScheme(label: 'Старая карта')..measurements.add(other));
+    updateShellPointNumbers(checklist);
+    expect(primary.sectionNumber, '2');
+    expect(other.sectionNumber, '4');
+    expect(secondColumnTop['placement'], original);
+    final restored =
+        VesselChecklist.fromJson(jsonDecode(jsonEncode(checklist.toJson())));
+    final revision = restored.baseVesselScheme!.geometry!['revision'];
+    updateShellPointNumbers(restored);
+    expect(restored.baseVesselScheme!.geometry!['revision'], revision);
+    expect(
+        restored.allThicknessMeasurements
+            .map((r) => [r.schemePointId, r.sectionNumber, r.thickness]),
+        [
+          [secondColumnTop['id'], '2', 9.3],
+          [firstColumnSecond['id'], '4', 9.7]
+        ]);
+  });
   test('six manway cover points lie along its horizontal diameter', () {
     final g = VesselGeometry.create();
     final cover = g.applyLibrary('cover', g.shells.first['id']);
@@ -217,8 +256,17 @@ void main() {
     expect(g.welds.length, 7);
     expect(g.welds.map((w) => w['id']).toSet().length, 7);
     expect(g.points.length, 72);
-    expect(
-        g.points.map((p) => p['body_number']), List.generate(72, (i) => i + 1));
+    for (var i = 0; i < g.shells.length; i++) {
+      final ordered =
+          g.points.where((p) => p['owner_id'] == g.shells[i]['id']).toList()
+            ..sort((a, b) {
+              final pa = g.position(a), pb = g.position(b);
+              final row = pa.y.compareTo(pb.y);
+              return row == 0 ? pa.x.compareTo(pb.x) : row;
+            });
+      expect(ordered.map((p) => p['body_number']),
+          List.generate(12, (j) => i * 12 + j + 1));
+    }
     final e = g.addElement(g.shells[1]['id'], 'nozzle');
     e['placement'] = {
       'mode': 'physical',

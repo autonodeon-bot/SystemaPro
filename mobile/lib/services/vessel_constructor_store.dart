@@ -19,6 +19,7 @@ class VesselConstructorStore extends ChangeNotifier {
   bool _recordedInitial = false;
   VesselConstructorStore(this.geometry, this.draftKey) {
     baseGeometry = VesselGeometry.copy(geometry.data);
+    geometry.renumber();
   }
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
@@ -26,6 +27,7 @@ class VesselConstructorStore extends ChangeNotifier {
     final before = VesselGeometry.copy(geometry.data);
     try {
       action(geometry);
+      geometry.renumber();
     } catch (_) {
       geometry = VesselGeometry(before);
       rethrow;
@@ -76,6 +78,7 @@ class VesselConstructorStore extends ChangeNotifier {
   void restore(Map<String, dynamic> draft) {
     geometry = VesselGeometry.load(
         Map<String, dynamic>.from(draft['geometry'] as Map));
+    geometry.renumber();
     selection = draft['selection'] as String?;
     selectionIds = Set<String>.from(draft['selection_ids'] as List? ?? []);
     step = (draft['step'] as num? ?? 0).toInt();

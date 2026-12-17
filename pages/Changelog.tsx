@@ -1,3 +1,4 @@
+import { useRelease } from '../contexts/ReleaseContext';
 ﻿import { useState } from 'react';
 import { Sparkles, CheckCircle, AlertCircle, Plus, Bug, Settings, ChevronDown, ChevronUp } from 'lucide-react';
 
@@ -16,8 +17,22 @@ const versionKey = (version: Version) =>
   version.build == null ? version.version : `${version.version}+${version.build}`;
 
 const Changelog = () => {
+  const { version, build } = useRelease();
   /** Единственный источник для карточки «Версия системы» и списка ниже */
   const versions: Version[] = [
+    { version: '3.8.4', build: '94', date: '02.12.2026', type: 'patch', changes: [
+      { type: 'changed', description: 'На обечайках нумерация точек УЗТ идёт по строкам. Замеры остаются привязаны к своим точкам.' },
+      { type: 'fixed', description: 'В конструкторе можно редактировать швы на днищах. Крышка люка сохраняет положение точек УЗТ.' },
+    ] },
+    { version: '3.8.3', build: '93', date: '02.12.2026', type: 'patch', changes: [
+      { type: 'added', description: 'Ввод толщины прямо по точкам чертежа сосуда с сохранением каждого замера.' },
+    ] },
+    { version: '3.8.2', build: '92', date: '02.12.2026', type: 'patch', changes: [
+      { type: 'changed', description: 'Шесть точек УЗТ на крышке люка размещаются по горизонтальному диаметру.' },
+    ] },
+    { version: '3.8.1', build: '91', date: '02.12.2026', type: 'patch', changes: [
+      { type: 'fixed', description: 'Сохранённый чертёж открывается из обследования. При синхронизации можно разрешить конфликт версий.' },
+    ] },
     { version: '3.8.0', build: '90', date: '30.11.2026', type: 'minor', changes: [
       { type: 'added', description: 'Проверка схемы отделяет ошибки геометрии от предупреждений; ошибки блокируют применение, предупреждения требуют подтверждения.' },
       { type: 'fixed', description: 'Перед применением черновик сверяется с серверной ревизией: независимые изменения объединяются, конфликты одной детали разрешаются выбором версии.' },
@@ -1285,7 +1300,7 @@ const Changelog = () => {
     }
   };
 
-  const latest = versions[0];
+  const releaseNotes = versions.find(entry => entry.version === version && entry.build === build);
 
   return (
     <div className="space-y-6">
@@ -1298,7 +1313,7 @@ const Changelog = () => {
         <div className="mb-6 p-4 bg-app-deep rounded-lg border border-app-line">
           <h2 className="text-xl font-bold text-app-text mb-2">Версия системы</h2>
           <p className="text-2xl font-bold text-accent">
-            {latest.version}{latest.build != null ? `+${latest.build}` : ''} ({latest.date})
+            {version}+{build}{releaseNotes && ` (${releaseNotes.date})`}
           </p>
           <p className="text-sm text-app-text3 mt-1">Текущая версия платформы</p>
         </div>

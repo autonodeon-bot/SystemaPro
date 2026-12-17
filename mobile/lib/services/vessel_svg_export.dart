@@ -63,16 +63,10 @@ String exportVesselSvg(VesselGeometry model,
   for (final w in model.welds) {
     if (w['kind'] == 'attachment') continue;
     if (w['kind'] == 'head_joint') {
-      final owner = model.entity((w['connected_part_ids'] as List).first)!;
-      final r = layout.parts[owner['id']];
-      if (r != null) {
-        final offset = (w['geometry']['offset_mm'] as num) /
-            (owner['dimensions']['diameter_mm'] as num) *
-            r.height;
-        final half =
-            math.sqrt(math.max(0, r.width * r.width / 4 - offset * offset));
-        final at = Offset(r.center.dx, r.center.dy + offset);
-        line(at - Offset(half, 0), at + Offset(half, 0));
+      final segment = layout.weldLines[w['id']];
+      if (segment != null) {
+        final at = (segment.$1 + segment.$2) / 2;
+        line(segment.$1, segment.$2);
         text(w['designation'], at.dx + 8, at.dy + 14);
       }
       continue;

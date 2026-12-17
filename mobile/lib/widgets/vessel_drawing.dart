@@ -69,12 +69,45 @@ void paintControlBand(Canvas c, Offset a, Offset b, double start, double span,
 }
 
 /// Project stable constructor point IDs onto the exported overview for the UZT map.
+void updateShellPointNumbers(VesselChecklist checklist, {int? baseRevision}) {
+  final raw = checklist.baseVesselScheme?.geometry;
+  if (raw == null || raw['schema_version'] != 2) return;
+  final model = VesselGeometry.load(raw);
+  final changed = model.renumber();
+  final shellIds = model.shells.map((s) => s['id']).toSet();
+  final numbers = {
+    for (final p in model.points)
+      if (shellIds.contains(p['owner_id']) && p['archived'] != true) p['id']: p,
+  };
+  if (changed) {
+    for (final p in raw['control_points'] as List) {
+      final numbered = numbers[p['id']];
+      if (numbered == null) continue;
+      p['body_number'] = numbered['body_number'];
+      p['local_number'] = numbered['local_number'];
+    }
+    final oldRevision = raw['revision'] as int;
+    raw['base_revision'] = baseRevision ?? oldRevision;
+    raw['revision'] = oldRevision + 1;
+    raw['operation_id'] = VesselGeometry.id();
+  }
+  for (final row in checklist.allThicknessMeasurements) {
+    final point = numbers[row.schemePointId];
+    if (point != null) row.sectionNumber = '${point['body_number']}';
+  }
+  for (final row in checklist.baseVesselScheme!.points) {
+    final point = numbers[row.id];
+    if (point != null) row.number = '${point['body_number']}';
+  }
+}
+
 void syncVesselMeasurementProjection(VesselChecklist checklist) {
   final data = checklist.baseVesselScheme?.geometry;
   if (data?['schema_version'] != 2) return;
-  final size = vesselSheetSize(VesselGeometry.load(data));
-  final layout = VesselDrawingLayout(VesselGeometry.load(data), size);
-  for (final row in checklist.thicknessMeasurements) {
+  final model = VesselGeometry.load(data);
+  final size = vesselSheetSize(model);
+  final layout = VesselDrawingLayout(model, size);
+  for (final row in checklist.allThicknessMeasurements) {
     final at = layout.marks[row.schemePointId];
     if (at == null) continue;
     row.xPercent = at.dx / size.width * 100;
@@ -176,6 +209,15 @@ class VesselDrawingLayout {
                 Offset(r.left + r.width * q, r.top),
                 Offset(r.left + r.width * q, r.bottom)
               );
+      } else if (w['kind'] == 'head_joint' && ownerIds.isNotEmpty) {
+        final r = parts[ownerIds.first];
+        if (r == null) continue;
+        final offset = (model.position(w).y - .5) * r.height;
+        final half =
+            math.sqrt(math.max(0, r.width * r.width / 4 - offset * offset));
+        final center = r.center + Offset(0, offset);
+        weldLines[w['id']] =
+            (center - Offset(half, 0), center + Offset(half, 0));
       } else if (w['kind'] == 'circumferential') {
         final owners = ownerIds.where((id) =>
             model.entity(id)?['kind'] == 'shell' && parts.containsKey(id));
@@ -268,7 +310,12 @@ class VesselDrawingLayout {
 
     final placement = element['placement'] as Map;
     if (placement['mode'] != 'physical')
-      return {'mode': 'schematic', 'u': u, 'v': v};
+      return {
+        ...Map<String, dynamic>.from(placement),
+        'mode': 'schematic',
+        'u': u,
+        'v': v
+      };
     final dimension = owner['dimensions']?[shell ? 'length_mm' : 'diameter_mm'];
     if (dimension is! num || dimension <= 0) return null;
     final visio = placement['angle_convention'] == 'visio-head-2026';
@@ -540,18 +587,12 @@ class VesselDrawingPainter extends CustomPainter {
     }
     for (final w in m.welds.where(
         (w) => !hiddenLayers.contains('Швы') && w['kind'] == 'head_joint')) {
-      final owner = m.entity((w['connected_part_ids'] as List).first)!;
-      final r = layout.parts[owner['id']];
-      if (r == null) continue;
-      final offset = (w['geometry']['offset_mm'] as num).toDouble() /
-          (owner['dimensions']['diameter_mm'] as num) *
-          r.height;
-      final half =
-          math.sqrt(math.max(0, r.width * r.width / 4 - offset * offset));
-      final at = Offset(r.center.dx, r.center.dy + offset);
+      final line = layout.weldLines[w['id']];
+      if (line == null) continue;
+      final at = (line.$1 + line.$2) / 2;
       c.drawLine(
-          at - Offset(half, 0),
-          at + Offset(half, 0),
+          line.$1,
+          line.$2,
           Paint()
             ..color = Colors.black
             ..strokeWidth = 2);

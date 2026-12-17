@@ -103,7 +103,11 @@ class VesselEditorCanvasState extends State<VesselEditorCanvas> {
       _dragId = id;
       _dragLayout = layout;
       _start = _local(d.globalPosition);
-      _origin = layout.marks[id] ?? _start;
+      final seam = layout.weldLines[id];
+      _origin =
+          widget.geometry.entity(id)?['kind'] == 'head_joint' && seam != null
+              ? (seam.$1 + seam.$2) / 2
+              : layout.marks[id] ?? _start;
     });
   }
 
@@ -126,6 +130,19 @@ class VesselEditorCanvasState extends State<VesselEditorCanvas> {
                   widget.geometry.cut) %
               360
         };
+      }
+    } else if (e['kind'] == 'head_joint') {
+      final ownerId = (e['connected_part_ids'] as List).first;
+      final r = layout.parts[ownerId]!;
+      var v = (at.dy - r.top) / r.height;
+      if (widget.snap) v = (v * widget.divisions).round() / widget.divisions;
+      if (v > 0 &&
+          v < 1 &&
+          (widget.geometry.entity(ownerId)?['dimensions']?['diameter_mm']
+                      as num? ??
+                  0) >
+              0) {
+        placement = VesselEditorTools.unitPlacement(widget.geometry, e, .5, v);
       }
     } else {
       var target = at;
@@ -178,10 +195,11 @@ class VesselEditorCanvasState extends State<VesselEditorCanvas> {
         _readout = 'Вся группа должна оставаться внутри своих деталей';
         return;
       }
-      _readout = placement['mode'] == 'physical' ||
-              placement['theta_deg'] != null
-          ? '${placement['z_local_mm'] != null ? 'z = ${(placement['z_local_mm'] as num).toStringAsFixed(1)} мм · ' : ''}φ = ${(placement['theta_deg'] as num).toStringAsFixed(1)}°'
-          : 'Координаты: ${((placement['u'] as num) * 100).toStringAsFixed(1)}% / ${((placement['v'] as num) * 100).toStringAsFixed(1)}%';
+      _readout = placement['offset_mm'] is num
+          ? 'От центра: ${(placement['offset_mm'] as num).toStringAsFixed(1)} мм'
+          : placement['mode'] == 'physical' || placement['theta_deg'] != null
+              ? '${placement['z_local_mm'] != null ? 'z = ${(placement['z_local_mm'] as num).toStringAsFixed(1)} мм · ' : ''}φ = ${(placement['theta_deg'] as num).toStringAsFixed(1)}°'
+              : 'Координаты: ${((placement['u'] as num) * 100).toStringAsFixed(1)}% / ${((placement['v'] as num) * 100).toStringAsFixed(1)}%';
     });
   }
 
@@ -295,6 +313,8 @@ class VesselEditorCanvasState extends State<VesselEditorCanvas> {
                                 (recognizer) => recognizer
                                   ..acceptAt = ((global) =>
                                       _draggable(layout, global) != null)
+                                  ..gestureSettings =
+                                      const DeviceGestureSettings(touchSlop: 5)
                                   ..dragStartBehavior = DragStartBehavior.down
                                   ..onStart = ((d) => _begin(d, layout))
                                   ..onUpdate = _update

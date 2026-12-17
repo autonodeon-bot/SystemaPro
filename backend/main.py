@@ -45,6 +45,7 @@ from verification_equipment_api import router as verification_equipment_router
 from instruments_api import router as instruments_router
 from engineers_users_api import router as engineers_users_router
 from mobile_stats_api import router as mobile_stats_router
+from dashboard_api import router as dashboard_router
 from notifications_api import router as notifications_router
 from pipeline_map_api import router as pipeline_map_router
 from employee_location_api import router as employee_location_router
@@ -159,6 +160,7 @@ app.include_router(verification_equipment_router)
 app.include_router(instruments_router)
 app.include_router(engineers_users_router)
 app.include_router(mobile_stats_router)
+app.include_router(dashboard_router)
 app.include_router(notifications_router)
 app.include_router(pipeline_map_router)
 app.include_router(employee_location_router)

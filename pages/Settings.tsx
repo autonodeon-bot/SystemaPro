@@ -1,10 +1,11 @@
+import { useRelease } from '../contexts/ReleaseContext';
 import TwoFactorSecurity from '../components/TwoFactorSecurity';
 import { useTheme } from '../contexts/ThemeContext';
-import { APP_VERSION, MOBILE_APK_URL } from '../constants';
 import SessionSecurity from '../components/SessionSecurity';
 import OperationsStatus from '../components/OperationsStatus';
 
 export default function Settings() {
+  const { version, downloadUrl } = useRelease();
   const { theme, setTheme } = useTheme();
   return <section className="space-y-6 max-w-3xl">
     <SessionSecurity /><TwoFactorSecurity />
@@ -18,6 +19,6 @@ export default function Settings() {
         <span>{value === 'light' ? 'Дневная — светлые поверхности и контрастный текст' : 'Ночная — для работы при слабом освещении'}</span>
       </label>)}
     </fieldset>
-    <div className="sp-surface p-5 space-y-3"><h2 className="font-semibold">Монитор · {APP_VERSION}</h2><a className="text-accent underline inline-flex min-h-10 items-center" href={MOBILE_APK_URL}>Скачать приложение для Android</a><p className="text-sm text-app-text3">Обследование → черновик → проверка → подпись → отчёт. Перед подписью проверьте сохранение и синхронизацию.</p></div>
+    <div className="sp-surface p-5 space-y-3"><h2 className="font-semibold">Монитор · {version}</h2><a className="text-accent underline inline-flex min-h-10 items-center" href={downloadUrl}>Скачать приложение для Android</a><p className="text-sm text-app-text3">Обследование → черновик → проверка → подпись → отчёт. Перед подписью проверьте сохранение и синхронизацию.</p></div>
   </section>;
 }

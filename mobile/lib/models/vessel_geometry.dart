@@ -450,8 +450,11 @@ class VesselGeometry {
     if (preset == 'cover') {
       final man =
           owner['kind'] == 'manway' ? owner : addElement(ownerId, 'manway');
+      final existingCover = parts
+          .where((p) => p['kind'] == 'cover' && p['parent_id'] == man['id'])
+          .firstOrNull;
+      if (existingCover != null) return existingCover['id'];
       final cover = addCover(man['id']);
-      setPointTemplate(cover['id'], 6);
       if (!elements.any((e) => e['parent_id'] == cover['id'])) {
         for (var i = 0; i < 2; i++) {
           final n = applyLibrary(
@@ -605,7 +608,8 @@ class VesselGeometry {
             ? cardinal.take(count).map((p) => {'u': p[0], 'v': p[1]}).toList()
             : [...axis((count / 2).ceil(), false), ...axis(count ~/ 2, true)];
     if (owner['kind'] == 'cover' && count == 6) {
-      slots = List.generate(count, (i) => {'u': (i + 1) / (count + 1), 'v': .5});
+      slots =
+          List.generate(count, (i) => {'u': (i + 1) / (count + 1), 'v': .5});
     }
     if (disk) {
       final ownerDiameter =
@@ -662,7 +666,10 @@ class VesselGeometry {
     for (var i = 0; i < existing.length; i++) {
       existing[i]['archived'] = i >= count;
       existing[i]['local_number'] = i + 1;
-      if (i < count && !preservePointIds.contains(existing[i]['id'])) {
+      if (i < count &&
+          owner['kind'] != 'cover' &&
+          owner['kind'] != 'manway' &&
+          !preservePointIds.contains(existing[i]['id'])) {
         existing[i]['placement'] = placement(slots[i]);
       }
     }
@@ -680,14 +687,46 @@ class VesselGeometry {
     renumber();
   }
 
-  void renumber() {
-    var n = 1;
+  /// Follow the displayed rows of each shell, independently of storage order.
+  bool renumber() {
+    var changed = false, n = 1;
+    final horizontal = data['orientation'] == 'horizontal';
     for (final s in shells) {
-      for (final p in points
-          .where((p) => p['owner_id'] == s['id'] && p['archived'] != true)) {
-        p['body_number'] = n++;
+      final ordered = [
+        for (final p in points
+            .where((p) => p['owner_id'] == s['id'] && p['archived'] != true))
+          (point: p, at: position(p))
+      ];
+      double x(math.Point<double> at) => horizontal ? at.x : at.y;
+      double y(math.Point<double> at) => horizontal ? at.y : at.x;
+      ordered.sort((a, b) => y(a.at).compareTo(y(b.at)));
+      for (var start = 0; start < ordered.length;) {
+        var end = start + 1;
+        // Slight offsets on hand-placed points still belong to the same row.
+        while (end < ordered.length &&
+            y(ordered[end].at) - y(ordered[start].at) <= .025) {
+          end++;
+        }
+        final row = ordered.sublist(start, end)
+          ..sort((a, b) {
+            final left = x(a.at).compareTo(x(b.at));
+            if (left != 0) return left;
+            final top = y(a.at).compareTo(y(b.at));
+            return top != 0
+                ? top
+                : (a.point['id'] as String).compareTo(b.point['id']);
+          });
+        for (var i = 0; i < row.length; i++) {
+          final p = row[i].point, local = start + i + 1;
+          if (p['body_number'] != n || p['local_number'] != local)
+            changed = true;
+          p['body_number'] = n++;
+          p['local_number'] = local;
+        }
+        start = end;
       }
     }
+    return changed;
   }
 
   static double coverageDegrees(double start, double end) =>
@@ -699,6 +738,15 @@ class VesselGeometry {
 
   /// Canonical shell u is axial, v is circumference; disk u/v is viewed from A.
   math.Point<double> position(VesselEntity e) {
+    if (e['kind'] == 'head_joint') {
+      final owner = entity((e['connected_part_ids'] as List).first);
+      final diameter = owner?['dimensions']?['diameter_mm'] as num?;
+      return math.Point(
+          .5,
+          diameter == null || diameter <= 0
+              ? .5
+              : .5 + (e['geometry']['offset_mm'] as num) / diameter);
+    }
     final p = e['placement'] as Map? ?? {};
     final owner = entity(e['parent_id'] ?? e['owner_id']);
     final theta = (p['theta_deg'] as num? ?? 0).toDouble();

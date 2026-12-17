@@ -6,10 +6,25 @@ class VesselEditorTools {
   static bool movable(VesselGeometry g, VesselEntity e) =>
       e['archived'] != true &&
       e['locked'] != true &&
-      (e['placement'] is Map || e['kind'] == 'longitudinal');
+      (e['placement'] is Map ||
+          e['kind'] == 'longitudinal' ||
+          e['kind'] == 'head_joint');
 
   static Map<String, dynamic> unitPlacement(
       VesselGeometry g, VesselEntity e, double u, double v) {
+    if (e['kind'] == 'head_joint') {
+      final owner = g.entity((e['connected_part_ids'] as List).first);
+      final diameter = owner?['dimensions']?['diameter_mm'] as num?;
+      if (diameter == null || diameter <= 0) {
+        throw const FormatException(
+            'Укажите диаметр днища или крышки в свойствах детали');
+      }
+      if (!v.isFinite || v <= 0 || v >= 1) {
+        throw const FormatException(
+            'Шов должен находиться внутри контура детали');
+      }
+      return {'offset_mm': (v - .5) * diameter};
+    }
     final owner = g.entity(e['parent_id'] ?? e['owner_id']);
     if (owner == null)
       throw StateError('Не найдена часть, которой принадлежит объект');
@@ -59,6 +74,11 @@ class VesselEditorTools {
       e['geometry'] = {
         ...Map<String, dynamic>.from(e['geometry'] as Map),
         'theta_deg': (placement['theta_deg'] as num) % 360
+      };
+    } else if (e['kind'] == 'head_joint') {
+      e['geometry'] = {
+        ...Map<String, dynamic>.from(e['geometry'] as Map),
+        'offset_mm': placement['offset_mm'] as num,
       };
     } else {
       e['placement'] = Map<String, dynamic>.from(placement);

@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { ReleaseProvider } from './contexts/ReleaseContext';
 import './index.css';
 import './styles/workspace-ui.css';
 import './styles/ui-accessibility.css';
@@ -20,7 +21,7 @@ root.render(
   <React.StrictMode>
     <ThemeProvider>
       <ToastProvider>
-        <App />
+        <ReleaseProvider><App /></ReleaseProvider>
       </ToastProvider>
     </ThemeProvider>
   </React.StrictMode>

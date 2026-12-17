@@ -1,8 +1,8 @@
+import { useRelease } from '../contexts/ReleaseContext';
 ﻿import { Download, Smartphone, CheckCircle, AlertCircle } from 'lucide-react';
-import { MOBILE_APK_URL, MOBILE_APP_BUILD, MOBILE_APP_VERSION } from '../constants';
 
 const MobileApp = () => {
-  const downloadUrl = MOBILE_APK_URL;
+  const { version, build, downloadUrl } = useRelease();
 
   return (
     <div className="space-y-6">
@@ -16,13 +16,13 @@ const MobileApp = () => {
         <div className="flex flex-col sm:flex-row gap-4 mb-4">
           <a
             href={downloadUrl}
-            download={`es-td-ngo-${MOBILE_APP_VERSION}-${MOBILE_APP_BUILD}.apk`}
+            download={`es-td-ngo-${version}-${build}.apk`}
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center justify-center gap-3 bg-accent hover:bg-blue-600 text-white font-bold px-6 py-4 rounded-lg transition-colors shadow-lg"
           >
             <Download size={24} />
-            <span>Скачать приложение v{MOBILE_APP_VERSION} (build {MOBILE_APP_BUILD}) (APK)</span>
+            <span>Скачать приложение v{version} (build {build}) (APK)</span>
           </a>
           
           <button
@@ -47,7 +47,7 @@ const MobileApp = () => {
           </div>
           <div className="flex-1">
             <h2 className="text-xl font-bold text-app-text mb-2">Монитор — мобильное приложение</h2>
-            <p className="text-app-text3 mb-1">Версия: {MOBILE_APP_VERSION} (build {MOBILE_APP_BUILD}) — последняя версия</p>
+            <p className="text-app-text3 mb-1">Версия: {version} (build {build}) — последняя версия</p>
             <p className="text-sm text-green-400 mb-2">✓ Доступна новая версия для скачивания</p>
             <p className="text-app-text2">
               Мобильное приложение для инженеров диагностики. Позволяет заполнять и отправлять отчеты обследования оборудования прямо с мобильного устройства.
@@ -137,10 +137,10 @@ const MobileApp = () => {
         <div className="bg-green-500/10 border border-green-500/20 rounded-lg p-4 mb-6">
           <div className="flex items-center gap-3 mb-3">
             <CheckCircle className="text-green-400" size={20} />
-            <h3 className="text-green-400 font-bold">Новая версия {MOBILE_APP_VERSION} доступна!</h3>
+            <h3 className="text-green-400 font-bold">Новая версия {version} доступна!</h3>
           </div>
           <p className="text-sm text-app-text2 mb-4">
-            Скачайте последнюю версию мобильного приложения ({MOBILE_APP_VERSION} (build {MOBILE_APP_BUILD})) для получения всех обновлений и исправлений, включая:
+            Скачайте последнюю версию мобильного приложения ({version} (build {build})) для получения всех обновлений и исправлений, включая:
           </p>
           <ul className="text-sm text-app-text2 space-y-1 ml-4">
             <li>• Заключение ЭПБ: приложение Б, протоколы №3–№6, приложение Е (остаточный ресурс)</li>

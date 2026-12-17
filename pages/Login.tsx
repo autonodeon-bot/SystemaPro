@@ -1,10 +1,12 @@
+import { useRelease } from '../contexts/ReleaseContext';
 ﻿import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { LogIn } from 'lucide-react';
-import { APP_VERSION, PLATFORM_FULL_TITLE } from '../constants';
+import { PLATFORM_FULL_TITLE } from '../constants';
 
 const Login: React.FC = () => {
+  const { version } = useRelease();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -101,7 +103,7 @@ const Login: React.FC = () => {
           </form>
 
           <div className="mt-6 text-center text-sm text-app-text3">
-            <p>Версия системы: v{APP_VERSION}</p>
+            <p>Версия системы: v{version}</p>
           </div>
         </div>
       </div>

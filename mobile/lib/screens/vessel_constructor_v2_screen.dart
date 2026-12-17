@@ -496,11 +496,21 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
       message('В группе есть заблокированный объект');
       return false;
     }
-    final affected = g.points
-        .where((p) => ids.contains(p['id']) || ids.contains(p['owner_id']))
-        .map((p) => p['id'] as String)
-        .where(widget.measuredPointIds.contains)
-        .toList();
+    final measured = {
+      ...widget.measuredPointIds,
+      ...(g.data['legacy_point_bindings'] as Map? ?? {})
+          .keys
+          .whereType<String>()
+    };
+    final affected = measured.where((id) {
+      var entity = g.entity(id);
+      final visited = <String>{};
+      while (entity != null && visited.add(entity['id'])) {
+        if (ids.contains(entity['id'])) return true;
+        entity = g.entity(entity['owner_id'] ?? entity['parent_id']);
+      }
+      return false;
+    }).toList();
     if (affected.isEmpty) return true;
     final reason = await fields(
         'У точки уже есть результат', {'Причина перемещения': ''},
@@ -982,8 +992,10 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                                         'Сдвиг на одно деление сетки: вдоль / поперёк детали'),
                                     Wrap(spacing: 8, children: [
                                       for (final d in [
-                                        (-1.0, 0.0, 'Вдоль −'),
-                                        (1.0, 0.0, 'Вдоль +'),
+                                        if (e['kind'] != 'head_joint')
+                                          (-1.0, 0.0, 'Вдоль −'),
+                                        if (e['kind'] != 'head_joint')
+                                          (1.0, 0.0, 'Вдоль +'),
                                         (0.0, -1.0, 'Поперёк −'),
                                         (0.0, 1.0, 'Поперёк +')
                                       ])
@@ -995,16 +1007,18 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                                                     id,
                                                     d.$1 / gridDivisions,
                                                     d.$2 / gridDivisions))),
-                                      button(
-                                          'Повернуть −15°',
-                                          () => placementAction((m, id) =>
-                                              VesselEditorTools.rotate(
-                                                  m, id, -15))),
-                                      button(
-                                          'Повернуть +15°',
-                                          () => placementAction((m, id) =>
-                                              VesselEditorTools.rotate(
-                                                  m, id, 15))),
+                                      if (e['kind'] != 'head_joint')
+                                        button(
+                                            'Повернуть −15°',
+                                            () => placementAction((m, id) =>
+                                                VesselEditorTools.rotate(
+                                                    m, id, -15))),
+                                      if (e['kind'] != 'head_joint')
+                                        button(
+                                            'Повернуть +15°',
+                                            () => placementAction((m, id) =>
+                                                VesselEditorTools.rotate(
+                                                    m, id, 15))),
                                     ]),
                                   ],
                                 ],
@@ -1418,7 +1432,7 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
       if (shell && chosen == null)
         throw const FormatException(
             'Выберите обозначение одного из граничных швов');
-      if (!await allowPhysicalMove(e)) return;
+      if (!await allowGroupMove([e['id']])) return;
       edit((m) => m.entity(e['id'])!['placement'] = {
             'mode': 'physical',
             shell ? 'z_local_mm' : 'radius_projection_mm': shell &&
@@ -1433,27 +1447,6 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
     } catch (error) {
       message('$error');
     }
-  }
-
-  Future<bool> allowPhysicalMove(VesselEntity e) async {
-    if (!widget.measuredPointIds.contains(e['id']) &&
-        !(g.data['legacy_point_bindings'] as Map? ?? {}).containsKey(e['id'])) {
-      return true;
-    }
-    final reason = await fields(
-        'У точки уже есть результат', {'Причина перемещения': ''},
-        hint:
-            'Изменение будет записано в историю ревизий; результат останется привязан к той же точке.');
-    if (reason == null || reason.values.first.isEmpty) return false;
-    edit((m) {
-      (m.data.putIfAbsent('revision_history', () => []) as List).add({
-        'entity_id': e['id'],
-        'reason': reason.values.first,
-        'revision': m.data['revision'],
-        'old_placement': VesselGeometry.copy(e['placement'] as Map)
-      });
-    });
-    return true;
   }
 
   Future<void> elementProperties(VesselEntity e) async {
@@ -1496,7 +1489,8 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
   }
 
   Future<void> addElement() async {
-    var parent = g.entity(store.selection);
+    final selected = g.entity(store.selection);
+    var parent = selected;
     if (parent != null && !g.parts.contains(parent)) {
       final owner = g.entity(parent['parent_id'] ?? parent['owner_id']);
       parent = owner != null && g.parts.contains(owner)
@@ -1547,12 +1541,14 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
         store.selection = vesselLibrary.containsKey(kind)
             ? m.applyLibrary(
                 kind,
-                (kind.startsWith('zone_') ||
-                            kind == 'profile' ||
-                            kind == 'ring') &&
-                        m.welds.any((w) => w['id'] == store.selection)
-                    ? store.selection!
-                    : id)
+                kind == 'cover' && selected?['kind'] == 'manway'
+                    ? selected!['id']
+                    : (kind.startsWith('zone_') ||
+                                kind == 'profile' ||
+                                kind == 'ring') &&
+                            m.welds.any((w) => w['id'] == store.selection)
+                        ? store.selection!
+                        : id)
             : m.addElement(id, kind)['id'];
         final added = m.entity(store.selection);
         move = added?['placement'] != null;
@@ -1617,12 +1613,15 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
     final shell = parent['kind'] == 'shell';
     final field = shell ? 'Угол, °' : 'От центра, мм';
     final value = weld?['geometry']?[shell ? 'theta_deg' : 'offset_mm'];
+    final needsDiameter =
+        !shell && (parent['dimensions']?['diameter_mm'] as num? ?? 0) <= 0;
     final v = await fields(
         shell ? 'Продольный шов' : 'Шов днища / крышки',
         {
           'Обозначение':
               '${weld?['designation'] ?? 'П${g.welds.where((w) => w['kind'] != 'circumferential').length + 1}'}',
           field: '${value ?? (shell ? '' : 0)}',
+          if (needsDiameter) 'Диаметр детали, мм': '',
         },
         hint: shell
             ? 'Укажите угол по принятому нулю. При редактировании ID шва и зоны контроля сохраняются.'
@@ -1631,14 +1630,25 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
     try {
       final a = number(v[field]);
       if (a == null) throw const FormatException('Введите угол или смещение');
+      final enteredDiameter = needsDiameter
+          ? number(v['Диаметр детали, мм'], positive: true)
+          : null;
       if (!shell) {
-        final diameter = parent['dimensions']?['diameter_mm'];
+        final diameter =
+            enteredDiameter ?? parent['dimensions']?['diameter_mm'];
         if (diameter is! num || a.abs() >= diameter / 2)
           throw const FormatException(
               'Задайте диаметр и смещение внутри детали');
       }
       final parentId = parent['id'];
       edit((m) {
+        if (enteredDiameter != null) {
+          final part = m.entity(parentId)!;
+          part['dimensions'] = {
+            ...?part['dimensions'] as Map?,
+            'diameter_mm': enteredDiameter
+          };
+        }
         var target = weld == null ? null : m.entity(weld['id']);
         if (target == null) {
           if (shell) {
@@ -2028,34 +2038,7 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
           if (part) ...[
             if (e['kind'] == 'head' || e['kind'] == 'cover')
               TextButton(
-                  onPressed: () async {
-                    final values = await fields(
-                        'Шов днища / крышки',
-                        {
-                          'Обозначение':
-                              'П${g.welds.where((w) => w['kind'] != 'circumferential').length + 1}',
-                          'От центра, мм': '0'
-                        },
-                        hint:
-                            'Отрицательное смещение — выше центра, положительное — ниже.');
-                    if (values == null) return;
-                    try {
-                      final offset = number(values['От центра, мм']) ?? 0;
-                      final diameter = e['dimensions']['diameter_mm'] as num?;
-                      if (diameter == null || offset.abs() >= diameter / 2)
-                        throw const FormatException(
-                            'Задайте диаметр и смещение внутри детали.');
-                      edit((m) => (m.data['welds'] as List).add({
-                            'id': VesselGeometry.id(),
-                            'kind': 'head_joint',
-                            'designation': values['Обозначение'],
-                            'connected_part_ids': [e['id']],
-                            'geometry': {'offset_mm': offset}
-                          }));
-                    } catch (error) {
-                      message('$error');
-                    }
-                  },
+                  onPressed: () => editWeld(parent: e),
                   child: const Text('Добавить шов днища / крышки')),
             TextButton.icon(
                 onPressed: e['locked'] == true ? null : () => partProperties(e),
@@ -2139,6 +2122,17 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
                               child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
+                                if (['head_joint', 'longitudinal']
+                                    .contains(w['kind']))
+                                  ListTile(
+                                      leading: const Icon(Icons.edit),
+                                      title: const Text(
+                                          'Изменить обозначение и положение'),
+                                      enabled: w['locked'] != true,
+                                      onTap: () {
+                                        Navigator.pop(c);
+                                        editWeld(weld: w);
+                                      }),
                                 ListTile(
                                     title: Text(
                                         '${w['designation']}: назначить метод и участок'),
@@ -2205,6 +2199,11 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
           if (element || point) ...[
             Text(
                 'Координаты: ${e['placement']['mode'] == 'physical' ? 'мм / градусы' : 'условные'}'),
+            if (point)
+              TextButton(
+                  onPressed:
+                      e['locked'] == true ? null : () => relativeCoordinates(e),
+                  child: const Text('Координаты в процентах')),
             TextButton.icon(
                 onPressed: e['locked'] == true ? null : () => coordinates(e),
                 icon: const Icon(Icons.pin_drop),
@@ -2488,7 +2487,7 @@ class _VesselConstructorV2ScreenState extends State<VesselConstructorV2Screen>
             'Выберите место внутри контура детали. Для точного режима проверьте её размеры.');
         return;
       }
-      if (!await allowPhysicalMove(e)) return;
+      if (!await allowGroupMove([e['id']])) return;
       if (!mounted) return;
       edit((m) => m.entity(e['id'])!['placement'] = placement);
       setState(() => move = false);

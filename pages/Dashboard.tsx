@@ -1,361 +1,621 @@
-﻿import React, { useState, useEffect } from 'react';
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
-import { AlertTriangle, CheckCircle, Clock, Activity, CheckCircle2, Sparkles, FileText, ClipboardList, Calendar, User } from 'lucide-react';
+import { useRelease } from '../contexts/ReleaseContext';
+﻿import React, { useEffect, useMemo, useState } from 'react';
 import {
-  API_BASE,
-  APP_VERSION,
-  DASHBOARD_WHATS_NEW_ITEMS,
-  RELEASE_NOTES_DATE,
-  getAssignmentTypeLabel,
-} from '../constants';
+  Activity,
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
+  CalendarClock,
+  CheckCircle2,
+  ClipboardList,
+  Clock3,
+  FileText,
+  Gauge,
+  ListChecks,
+  Package,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Timer,
+  User,
+  Wrench,
+} from 'lucide-react';
+import {
+  Area,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { API_BASE, DASHBOARD_WHATS_NEW_ITEMS, getAssignmentTypeLabel } from '../constants';
+import { useAuth } from '../contexts/AuthContext';
+import '../styles/workspace-ui.css';
 
-interface DashboardStats {
-  inspections: number;
-  reports: number;
-  assignments: number;
-  period_days: number;
-  by_month?: { month: string; count: number }[];
-}
-
-interface UpcomingAssignment {
+type Trend = { current: number; previous: number; change_percent: number | null };
+type Assignment = {
   id: string;
   equipment_name: string;
-  equipment_code: string;
+  equipment_code: string | null;
+  assignment_type: string;
   priority: string;
   status: string;
   due_date: string | null;
+  days_left: number | null;
   assigned_to_name: string | null;
-  assignment_type: string;
-}
-
-const StatCard = ({ title, value, sub, icon: Icon, color, loading }: {
-  title: string; value: string; sub: string; icon: React.ElementType; color: string; loading?: boolean;
-}) => (
-  // SP-2026: плоская поверхность, крупные цифры, тонкий акцент вместо гигантской "тени" иконки
-  <div className="sp-stat sp-animate-in group">
-    <div className="flex items-start justify-between">
-      <div className="flex-1 min-w-0">
-        <p className="sp-stat__label">{title}</p>
-        {loading ? (
-          <div className="sp-skeleton h-9 w-24 my-1" />
-        ) : (
-          <h3 className="sp-stat__value">{value}</h3>
-        )}
-        <p className="sp-stat__sub">{sub}</p>
-      </div>
-      <div
-        className={`shrink-0 w-10 h-10 rounded-lg flex items-center justify-center transition-transform group-hover:scale-105 ${color}`}
-        style={{
-          background: 'var(--bg-tertiary)',
-          border: '1px solid var(--border-subtle)',
-        }}
-      >
-        <Icon size={18} />
-      </div>
-    </div>
-  </div>
-);
-
-const getPriorityBadge = (p: string) => {
-  const map: Record<string, { label: string; cls: string }> = {
-    LOW: { label: 'Низкий', cls: 'bg-app-text3/20 text-app-text2 border-app-text3/30' },
-    NORMAL: { label: 'Обычный', cls: 'bg-blue-500/20 text-blue-300 border-blue-500/30' },
-    HIGH: { label: 'Высокий', cls: 'bg-orange-500/20 text-orange-400 border-orange-500/30' },
-    URGENT: { label: 'Срочный', cls: 'bg-red-500/20 text-red-400 border-red-500/30' },
+};
+type ActivityItem = {
+  id: string;
+  type: 'inspection' | 'report' | 'assignment';
+  title: string;
+  subtitle: string;
+  status: string;
+  at: string | null;
+  href: string;
+};
+type Verification = {
+  id: string;
+  name: string;
+  equipment_type: string;
+  serial_number: string;
+  next_verification_date: string;
+  days_until_expiry: number;
+};
+type DashboardData = {
+  meta: { days: number; generated_at: string };
+  kpis: {
+    equipment: { value: number; added: number; previous_added: number };
+    inspections: Trend;
+    reports: Trend;
+    assignments_completed: Trend;
   };
-  const v = map[p] || map.NORMAL;
-  return <span className={`px-2 py-1 rounded text-xs border font-bold ${v.cls}`}>{v.label}</span>;
+  attention: {
+    overdue: number;
+    due_week: number;
+    urgent: number;
+    verifications_expired: number;
+    verifications_soon: number;
+  };
+  assignments: {
+    statuses: Record<string, number>;
+    priorities: Record<string, number>;
+    upcoming: Assignment[];
+  };
+  inspections: { statuses: Record<string, number> };
+  timeline: Array<{
+    date: string;
+    label: string;
+    inspections: number;
+    reports: number;
+    previous_inspections: number;
+    previous_reports: number;
+  }>;
+  verifications: Verification[];
+  activity: ActivityItem[];
 };
 
-const getTypeLabel = (t: string) => getAssignmentTypeLabel(t);
+const PERIODS = [7, 30, 90];
+const PRIORITY_LABELS: Record<string, string> = {
+  LOW: 'Низкий', NORMAL: 'Обычный', HIGH: 'Высокий', URGENT: 'Срочный',
+};
+const STATUS_LABELS: Record<string, string> = {
+  PENDING: 'Ожидают', IN_PROGRESS: 'В работе', COMPLETED: 'Завершены', CANCELLED: 'Отменены',
+  DRAFT: 'Черновики', SIGNED: 'Подписаны', APPROVED: 'Согласованы', SUBMITTED: 'Отправлены',
+};
+const ROLE_LABELS: Record<string, string> = {
+  admin: 'Администратор', chief_operator: 'Старший оператор', operator: 'Оператор',
+  engineer: 'Инженер', client: 'Клиент',
+};
+
+const number = (value: number) => new Intl.NumberFormat('ru-RU').format(value);
+const parseDate = (value: string) => new Date(value.includes('T') ? value : `${value}T00:00:00`);
+const shortDate = (value: string) => parseDate(value).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+const dateTime = (value: string) => parseDate(value).toLocaleString('ru-RU', {
+  day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+});
+const plural = (value: number, forms: [string, string, string]) => {
+  const mod100 = Math.abs(value) % 100;
+  const mod10 = mod100 % 10;
+  if (mod100 > 10 && mod100 < 20) return forms[2];
+  if (mod10 > 1 && mod10 < 5) return forms[1];
+  if (mod10 === 1) return forms[0];
+  return forms[2];
+};
+
+function TrendBadge({ trend }: { trend: Trend }) {
+  if (trend.change_percent === null) {
+    return (
+      <span className="dash-kpi__trend dash-kpi__trend--neutral">
+        <Sparkles size={13} aria-hidden="true" />
+        {trend.current > 0 ? 'Новая активность' : 'Нет изменений'}
+      </span>
+    );
+  }
+  const positive = trend.change_percent >= 0;
+  const Icon = positive ? ArrowUpRight : ArrowDownRight;
+  return (
+    <span className={`dash-kpi__trend ${positive ? 'dash-kpi__trend--up' : 'dash-kpi__trend--down'}`}>
+      <Icon size={13} aria-hidden="true" />
+      {positive ? '+' : ''}{trend.change_percent.toLocaleString('ru-RU')}%
+      <span className="dash-kpi__trend-label">к прошлому периоду</span>
+    </span>
+  );
+}
+
+function KpiCard({ label, value, icon: Icon, tone, children, loading }: {
+  label: string;
+  value: string;
+  icon: React.ElementType;
+  tone: 'blue' | 'green' | 'violet' | 'amber';
+  children: React.ReactNode;
+  loading?: boolean;
+}) {
+  return (
+    <article className={`dash-kpi dash-kpi--${tone}`}>
+      <div className="dash-kpi__top">
+        <span className="dash-kpi__label">{label}</span>
+        <span className="dash-kpi__icon"><Icon size={19} aria-hidden="true" /></span>
+      </div>
+      {loading ? <div className="sp-skeleton dash-kpi__skeleton" /> : <strong className="dash-kpi__value">{value}</strong>}
+      <div className="dash-kpi__foot">{loading ? <div className="sp-skeleton h-4 w-28" /> : children}</div>
+    </article>
+  );
+}
+
+function CardHeader({ title, subtitle, action, icon: Icon }: {
+  title: string;
+  subtitle?: string;
+  action?: React.ReactNode;
+  icon?: React.ElementType;
+}) {
+  return (
+    <div className="dash-card__head">
+      <div className="dash-card__title-wrap">
+        {Icon && <span className="dash-card__title-icon"><Icon size={17} aria-hidden="true" /></span>}
+        <div>
+          <h2>{title}</h2>
+          {subtitle && <p>{subtitle}</p>}
+        </div>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function EmptyState({ text, hint }: { text: string; hint?: string }) {
+  return (
+    <div className="dash-empty">
+      <CheckCircle2 size={26} aria-hidden="true" />
+      <p>{text}</p>
+      {hint && <span>{hint}</span>}
+    </div>
+  );
+}
+
+function Breakdown({ items, total }: { items: Array<{ key: string; label: string; count: number; tone?: string }>; total: number }) {
+  if (!total) return <EmptyState text="Пока нет данных" />;
+  return (
+    <div className="dash-bars">
+      {items.map((item) => {
+        const width = Math.max(3, Math.round(item.count / total * 100));
+        return (
+          <div className="dash-bar" key={item.key}>
+            <div className="dash-bar__label"><span>{item.label}</span><strong>{number(item.count)}</strong></div>
+            <div className="dash-bar__track"><span className={item.tone} style={{ width: `${width}%` }} /></div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PriorityBadge({ priority }: { priority: string }) {
+  return <span className={`dash-badge dash-badge--${priority.toLowerCase()}`}>{PRIORITY_LABELS[priority] || priority}</span>;
+}
+
+function DueLabel({ assignment }: { assignment: Assignment }) {
+  if (!assignment.due_date || assignment.days_left === null) return <span className="dash-task__due">Без срока</span>;
+  const days = assignment.days_left;
+  const text = days < 0
+    ? `Просрочено на ${Math.abs(days)} ${plural(Math.abs(days), ['день', 'дня', 'дней'])}`
+    : days === 0
+      ? 'Срок сегодня'
+      : days <= 7
+        ? `Осталось ${days} ${plural(days, ['день', 'дня', 'дней'])}`
+        : `До ${shortDate(assignment.due_date)}`;
+  return (
+    <span className={`dash-task__due ${days < 0 ? 'is-overdue' : days <= 7 ? 'is-soon' : ''}`}>
+      <CalendarClock size={13} aria-hidden="true" />{text}
+    </span>
+  );
+}
 
 const Dashboard = () => {
-  const [verificationAlerts, setVerificationAlerts] = useState<{
-    expired: number; warning7: number; warning30: number;
-  }>({ expired: 0, warning7: 0, warning30: 0 });
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [statsLoading, setStatsLoading] = useState(true);
-  const [upcomingAssignments, setUpcomingAssignments] = useState<UpcomingAssignment[]>([]);
-  const [assignmentsLoading, setAssignmentsLoading] = useState(true);
-  const [equipmentCount, setEquipmentCount] = useState<number | null>(null);
-  const [inProgressCount, setInProgressCount] = useState<number>(0);
+  const { version } = useRelease();
+  const { user, token: authToken } = useAuth();
+  const [days, setDays] = useState(() => {
+    const saved = Number(localStorage.getItem('systemapro.dashboard.period'));
+    return PERIODS.includes(saved) ? saved : 30;
+  });
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
 
   useEffect(() => {
-    loadVerificationAlerts();
-    loadStats();
-    loadUpcomingAssignments();
-    loadEquipmentCount();
-  }, []);
+    localStorage.setItem('systemapro.dashboard.period', String(days));
+  }, [days]);
 
-  const getHeaders = (): HeadersInit => {
-    const token = localStorage.getItem('token');
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    return headers;
-  };
-
-  const loadStats = async () => {
-    try {
-      setStatsLoading(true);
-      const res = await fetch(`${API_BASE}/api/stats?days=30`, { headers: getHeaders() });
-      if (res.ok) setStats(await res.json());
-    } catch (e) {
-      console.error('Ошибка загрузки статистики:', e);
-    } finally {
-      setStatsLoading(false);
-    }
-  };
-
-  const loadUpcomingAssignments = async () => {
-    try {
-      setAssignmentsLoading(true);
-      const headers = getHeaders();
-      const [pendingRes, progressRes] = await Promise.all([
-        fetch(`${API_BASE}/api/assignments?status=PENDING&limit=5`, { headers }),
-        fetch(`${API_BASE}/api/assignments?status=IN_PROGRESS&limit=10`, { headers }),
-      ]);
-      let combined: UpcomingAssignment[] = [];
-      if (pendingRes.ok) {
-        const data = await pendingRes.json();
-        combined = [...combined, ...(Array.isArray(data) ? data : [])];
-      }
-      if (progressRes.ok) {
-        const data = await progressRes.json();
-        const items = Array.isArray(data) ? data : [];
-        setInProgressCount(items.length);
-        combined = [...combined, ...items];
-      }
-      combined.sort((a, b) => {
-        if (!a.due_date) return 1;
-        if (!b.due_date) return -1;
-        return new Date(a.due_date).getTime() - new Date(b.due_date).getTime();
-      });
-      setUpcomingAssignments(combined.slice(0, 5));
-    } catch (e) {
-      console.error('Ошибка загрузки заданий:', e);
-    } finally {
-      setAssignmentsLoading(false);
-    }
-  };
-
-  const loadEquipmentCount = async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/equipment?limit=1`, { headers: getHeaders() });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.total !== undefined) {
-          setEquipmentCount(data.total);
-        } else if (Array.isArray(data.items)) {
-          setEquipmentCount(data.items.length);
-        } else if (Array.isArray(data)) {
-          setEquipmentCount(data.length);
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = async () => {
+      if (data) setRefreshing(true);
+      else setLoading(true);
+      try {
+        const token = authToken || localStorage.getItem('token');
+        const response = await fetch(`${API_BASE}/api/dashboard?days=${days}`, {
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          throw new Error(payload.detail || 'Не удалось загрузить данные обзора');
+        }
+        const payload = await response.json() as DashboardData;
+        setData(payload);
+        setUpdatedAt(new Date(payload.meta.generated_at));
+        setError(null);
+      } catch (reason) {
+        if (reason instanceof DOMException && reason.name === 'AbortError') return;
+        setError(reason instanceof Error ? reason.message : 'Ошибка соединения с сервером');
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setRefreshing(false);
         }
       }
-    } catch (e) {
-      console.error('Ошибка загрузки кол-ва оборудования:', e);
-    }
-  };
+    };
+    void load();
+    return () => controller.abort();
+  }, [days, reloadKey, authToken]);
 
-  const loadVerificationAlerts = async () => {
-    try {
-      const headers = getHeaders();
-      const expiredRes = await fetch(`${API_BASE}/api/verification-equipment?is_active=true`, { headers });
-      if (expiredRes.ok) {
-        const expired = await expiredRes.json();
-        const expiredCount = expired.filter((e: any) => e.is_expired).length;
-        const warning7Count = expired.filter((e: any) => !e.is_expired && e.days_until_expiry !== null && e.days_until_expiry <= 7 && e.days_until_expiry > 0).length;
-        const warning30Count = expired.filter((e: any) => !e.is_expired && e.days_until_expiry !== null && e.days_until_expiry <= 30 && e.days_until_expiry > 7).length;
-        setVerificationAlerts({ expired: expiredCount, warning7: warning7Count, warning30: warning30Count });
-      }
-    } catch (error) {
-      console.error('Ошибка загрузки предупреждений о поверках:', error);
-    }
-  };
+  const normalizedQuery = query.trim().toLocaleLowerCase('ru-RU');
+  const upcoming = useMemo(() => {
+    const items = data?.assignments.upcoming || [];
+    if (!normalizedQuery) return items;
+    return items.filter((item) => `${item.equipment_name} ${item.equipment_code || ''} ${getAssignmentTypeLabel(item.assignment_type)} ${item.assigned_to_name || ''}`
+      .toLocaleLowerCase('ru-RU').includes(normalizedQuery));
+  }, [data, normalizedQuery]);
+  const activity = useMemo(() => {
+    const items = data?.activity || [];
+    if (!normalizedQuery) return items;
+    return items.filter((item) => `${item.title} ${item.subtitle} ${STATUS_LABELS[item.status] || item.status}`
+      .toLocaleLowerCase('ru-RU').includes(normalizedQuery));
+  }, [data, normalizedQuery]);
 
-  const chartData = stats?.by_month?.map(item => ({
-    name: item.month,
-    'Обследований': item.count,
-  })) || [];
+  const firstName = user?.full_name?.trim().split(/\s+/)[0];
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер';
+  const activeAssignments = Object.values(data?.assignments.statuses || {}).reduce((sum, value) => sum + value, 0);
+  const inspectionStatuses = Object.entries(data?.inspections.statuses || {});
+  const inspectionStatusTotal = inspectionStatuses.reduce((sum, [, value]) => sum + value, 0);
+  const attentionCount = data
+    ? data.attention.overdue + data.attention.due_week + data.attention.urgent
+      + data.attention.verifications_expired + data.attention.verifications_soon
+    : 0;
+  const isOperator = ['admin', 'chief_operator', 'operator'].includes(user?.role || '');
+  const canUseConstructor = user?.role !== 'client';
+  const todayLabel = new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+
+  const quickActions = [
+    ...(user?.role !== 'client' ? [{ href: '#/assignments', label: 'Задания', icon: ClipboardList }] : []),
+    { href: '#/inspections-list', label: 'Обследования', icon: ListChecks },
+    ...(isOperator ? [{ href: '#/equipment', label: 'Оборудование', icon: Package }] : []),
+    { href: '#/reports', label: 'Отчёты', icon: FileText },
+    ...(canUseConstructor ? [{ href: '#/vessel-scheme-constructor', label: 'Конструктор схем', icon: Wrench }] : []),
+  ];
+
+  if (loading && !data) {
+    return (
+      <div className="dash" aria-busy="true" aria-label="Загрузка обзора">
+        <div className="sp-skeleton h-40 w-full rounded-2xl" />
+        <div className="dash-kpis">
+          {Array.from({ length: 4 }).map((_, index) => <div key={index} className="sp-skeleton h-36 rounded-2xl" />)}
+        </div>
+        <div className="dash-grid">
+          <div className="sp-skeleton dash-col-8 h-96 rounded-2xl" />
+          <div className="sp-skeleton dash-col-4 h-96 rounded-2xl" />
+        </div>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="dash">
+        <div className="dash-hero"><div><p className="dash-eyebrow">Рабочее пространство</p><h1>Обзор</h1></div></div>
+        <div className="dash-card dash-error" role="alert">
+          <AlertTriangle size={30} aria-hidden="true" />
+          <h2>Не удалось открыть обзор</h2>
+          <p>{error || 'Проверьте соединение и повторите попытку.'}</p>
+          <button className="ind-btn ind-btn--primary" onClick={() => setReloadKey((value) => value + 1)}>
+            <RefreshCw size={16} aria-hidden="true" />Повторить
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-4 sm:space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h1 className="text-2xl font-semibold text-app-text">Рабочий обзор</h1><p className="text-sm text-app-text3 mt-1">Задания, результаты и сроки обследований</p></div>
-        <a href="#/assignments" className="ind-btn ind-btn--primary">Открыть задания</a>
-      </div>
-      <details className="sp-surface p-4 sm:p-5">
-        <summary className="cursor-pointer text-sm font-semibold text-app-text">Что нового в версии {APP_VERSION}</summary>
-        <div className="flex items-center gap-2 my-3">
-          <Sparkles className="text-[var(--accent)]" size={18} />
-          <h3 className="font-semibold" style={{ color: 'var(--text-primary)' }}>Что нового</h3>
-          <span className="ind-chip ind-chip--info ind-mono" style={{ marginLeft: 'auto' }}>v{APP_VERSION}</span>
+    <div className={`dash ${refreshing ? 'is-refreshing' : ''}`} aria-busy={refreshing}>
+      <section className="dash-hero">
+        <div className="dash-hero__content">
+          <p className="dash-eyebrow"><span />{ROLE_LABELS[user?.role || ''] || 'Рабочее пространство'}</p>
+          <h1>{greeting}{firstName ? `, ${firstName}` : ''}</h1>
+          <p className="dash-hero__text">Главное по диагностике, заданиям и срокам — в одном экране.</p>
         </div>
-        <p className="text-xs mb-2" style={{ color: 'var(--text-muted)' }}>
-          Актуально на {RELEASE_NOTES_DATE} — последние доработки web, mobile и backend:
-        </p>
-        <ul className="text-sm list-disc list-inside space-y-1.5 marker:text-[var(--accent)]" style={{ color: 'var(--text-secondary)' }}>
-          {DASHBOARD_WHATS_NEW_ITEMS.slice(0, 3).map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-        <a href="#/changelog" className="mt-2 inline-block text-sm" style={{ color: 'var(--accent)' }}>
-          Открыть список изменений →
-        </a>
-      </details>
+        <div className="dash-hero__aside">
+          <span className="dash-hero__date">{todayLabel}</span>
+          <span className="dash-hero__updated" aria-live="polite">
+            <span className="dash-live-dot" />Обновлено в {updatedAt?.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) || '—'}
+          </span>
+        </div>
+      </section>
 
-      {(verificationAlerts.expired > 0 || verificationAlerts.warning7 > 0 || verificationAlerts.warning30 > 0) && (
-        <div className="sp-surface p-4 sm:p-5 sp-animate-in">
-          <div className="flex items-center gap-2 mb-3">
-            <CheckCircle2 className="text-[var(--accent)]" size={18} />
-            <h3 className="font-semibold" style={{ color: 'var(--text-primary)' }}>Предупреждения о поверках оборудования</h3>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {verificationAlerts.expired > 0 && (
-              <div className="sp-surface-flat p-3" style={{ borderColor: 'rgba(239,68,68,0.25)', background: 'var(--danger-bg)' }}>
-                <div className="text-sm flex items-center gap-1" style={{ color: 'var(--danger)' }}>
-                  <AlertTriangle size={15} /> Просрочено
-                </div>
-                <div className="text-2xl font-bold mt-1 tabular-nums" style={{ color: 'var(--danger)' }}>{verificationAlerts.expired}</div>
-              </div>
-            )}
-            {verificationAlerts.warning7 > 0 && (
-              <div className="sp-surface-flat p-3" style={{ borderColor: 'rgba(245,158,11,0.25)', background: 'var(--warning-bg)' }}>
-                <div className="text-sm flex items-center gap-1" style={{ color: 'var(--warning)' }}>
-                  <AlertTriangle size={15} /> Истекает ≤7 дней
-                </div>
-                <div className="text-2xl font-bold mt-1 tabular-nums" style={{ color: 'var(--warning)' }}>{verificationAlerts.warning7}</div>
-              </div>
-            )}
-            {verificationAlerts.warning30 > 0 && (
-              <div className="sp-surface-flat p-3" style={{ borderColor: 'rgba(245,158,11,0.18)', background: 'rgba(245,158,11,0.06)' }}>
-                <div className="text-sm flex items-center gap-1" style={{ color: 'var(--warning)' }}>
-                  <Clock size={15} /> Истекает ≤30 дней
-                </div>
-                <div className="text-2xl font-bold mt-1 tabular-nums" style={{ color: 'var(--warning)' }}>{verificationAlerts.warning30}</div>
-              </div>
-            )}
-          </div>
-          <a href="#/verifications" className="mt-3 inline-block text-sm" style={{ color: 'var(--accent)' }}>
-            Перейти к управлению поверками →
-          </a>
+      {error && (
+        <div className="dash-inline-error" role="alert">
+          <AlertTriangle size={17} aria-hidden="true" />
+          <span>{error} Показаны последние загруженные данные.</span>
+          <button onClick={() => setReloadKey((value) => value + 1)}>Повторить</button>
         </div>
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
-        <StatCard
-          title="Всего объектов"
-          value={equipmentCount !== null ? equipmentCount.toLocaleString('ru-RU') : '—'}
-          sub="Зарегистрировано в системе"
-          icon={Activity}
-          color="text-blue-500"
-          loading={equipmentCount === null && statsLoading}
-        />
-        <StatCard
-          title="Обследований"
-          value={stats?.inspections?.toString() ?? '—'}
-          sub={`За ${stats?.period_days ?? 30} дней`}
-          icon={CheckCircle}
-          color="text-green-500"
-          loading={statsLoading}
-        />
-        <StatCard
-          title="Отчётов"
-          value={stats?.reports?.toString() ?? '—'}
-          sub={`За ${stats?.period_days ?? 30} дней`}
-          icon={FileText}
-          color="text-purple-500"
-          loading={statsLoading}
-        />
-        <StatCard
-          title="В работе"
-          value={inProgressCount.toString()}
-          sub="Текущие задания"
-          icon={Clock}
-          color="text-yellow-500"
-          loading={assignmentsLoading}
-        />
+      <div className="dash-toolbar">
+        <div className="dash-period" role="group" aria-label="Период обзора">
+          {PERIODS.map((period) => (
+            <button key={period} type="button" aria-pressed={days === period} className={days === period ? 'is-active' : ''} onClick={() => setDays(period)}>
+              {period} дней
+            </button>
+          ))}
+        </div>
+        <label className="dash-search">
+          <Search size={17} aria-hidden="true" />
+          <span className="sr-only">Поиск по заданиям и событиям</span>
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти задание или событие" />
+          {query && <button type="button" onClick={() => setQuery('')} aria-label="Очистить поиск">×</button>}
+        </label>
+        <button className="dash-refresh" type="button" onClick={() => setReloadKey((value) => value + 1)} disabled={refreshing}>
+          <RefreshCw size={16} className={refreshing ? 'is-spinning' : ''} aria-hidden="true" />
+          <span>{refreshing ? 'Обновляем…' : 'Обновить'}</span>
+        </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
-        <div className="lg:col-span-2 sp-surface p-4 sm:p-6 overflow-hidden sp-animate-in order-2 lg:order-1">
-          <h3 className="text-base sm:text-lg font-bold mb-4 sm:mb-6" style={{ color: 'var(--text-primary)' }}>Динамика обследований по месяцам</h3>
-          <div className="h-64 sm:h-80 w-full overflow-x-auto">
-            {chartData.length > 0 ? (
+      <nav className="dash-quick" aria-label="Быстрые переходы">
+        {quickActions.map(({ href, label, icon: Icon }) => (
+          <a key={href} href={href}><Icon size={17} aria-hidden="true" /><span>{label}</span><ArrowRight size={14} aria-hidden="true" /></a>
+        ))}
+      </nav>
+
+      <section className="dash-kpis" aria-label="Ключевые показатели">
+        <KpiCard label="Оборудование" value={number(data.kpis.equipment.value)} icon={Package} tone="blue">
+          <span className="dash-kpi__added">+{number(data.kpis.equipment.added)} за период</span>
+          <span className="dash-kpi__muted">ранее +{number(data.kpis.equipment.previous_added)}</span>
+        </KpiCard>
+        <KpiCard label="Обследования" value={number(data.kpis.inspections.current)} icon={Activity} tone="green">
+          <TrendBadge trend={data.kpis.inspections} />
+        </KpiCard>
+        <KpiCard label="Отчёты" value={number(data.kpis.reports.current)} icon={FileText} tone="violet">
+          <TrendBadge trend={data.kpis.reports} />
+        </KpiCard>
+        <KpiCard label="Задания завершены" value={number(data.kpis.assignments_completed.current)} icon={CheckCircle2} tone="amber">
+          <TrendBadge trend={data.kpis.assignments_completed} />
+        </KpiCard>
+      </section>
+
+      <div className="dash-grid">
+        <section className="dash-card dash-col-4 dash-attention-card">
+          <CardHeader
+            title="Требует внимания"
+            subtitle="Сигналы, которые важно закрыть"
+            icon={AlertTriangle}
+            action={attentionCount > 0 ? <span className="dash-count dash-count--danger">{attentionCount}</span> : undefined}
+          />
+          {attentionCount === 0 ? (
+            <EmptyState text="Критичных сигналов нет" hint="Просроченных заданий и ближайших поверок не обнаружено" />
+          ) : (
+            <div className="dash-attention">
+              {data.attention.overdue > 0 && (
+                <a href="#/assignments" className="dash-attention__item is-danger">
+                  <span className="dash-attention__icon"><Timer size={18} aria-hidden="true" /></span>
+                  <span><strong>Просроченные задания</strong><small>Требуется перенести срок или закрыть</small></span>
+                  <b>{data.attention.overdue}</b>
+                </a>
+              )}
+              {data.attention.due_week > 0 && (
+                <a href="#/assignments" className="dash-attention__item is-warning">
+                  <span className="dash-attention__icon"><CalendarClock size={18} aria-hidden="true" /></span>
+                  <span><strong>Срок на этой неделе</strong><small>Запланируйте выполнение заранее</small></span>
+                  <b>{data.attention.due_week}</b>
+                </a>
+              )}
+              {data.attention.urgent > 0 && (
+                <a href="#/assignments" className="dash-attention__item is-urgent">
+                  <span className="dash-attention__icon"><AlertTriangle size={18} aria-hidden="true" /></span>
+                  <span><strong>Срочные задания</strong><small>Наивысший приоритет выполнения</small></span>
+                  <b>{data.attention.urgent}</b>
+                </a>
+              )}
+              {isOperator && data.attention.verifications_expired + data.attention.verifications_soon > 0 && (
+                <a href="#/verifications" className="dash-attention__item is-warning">
+                  <span className="dash-attention__icon"><Gauge size={18} aria-hidden="true" /></span>
+                  <span><strong>Поверка приборов</strong><small>{data.attention.verifications_expired} просрочено · {data.attention.verifications_soon} в ближайшие 30 дней</small></span>
+                  <b>{data.attention.verifications_expired + data.attention.verifications_soon}</b>
+                </a>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="dash-card dash-col-8 dash-chart-card">
+          <CardHeader
+            title="Динамика работ"
+            subtitle={`Ежедневные показатели за ${data.meta.days} дней`}
+            icon={Activity}
+            action={<span className="dash-legend"><i className="is-inspection" />Обследования<i className="is-report" />Отчёты</span>}
+          />
+          <div className="dash-chart">
+            {data.timeline.some((item) => item.inspections || item.reports) ? (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-                  <XAxis dataKey="name" stroke="var(--text-secondary)" />
-                  <YAxis stroke="var(--text-secondary)" />
-                  <Tooltip contentStyle={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-primary)', color: 'var(--text-primary)' }} labelStyle={{ color: 'var(--text-primary)' }} itemStyle={{ color: 'var(--text-primary)' }} />
-                  <Bar dataKey="Обследований" name="Обследований" fill="#3b82f6" radius={[4, 4, 0, 0]} />
-                </BarChart>
+                <ComposedChart data={data.timeline} margin={{ top: 12, right: 8, left: -22, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="dashInspections" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.32} />
+                      <stop offset="100%" stopColor="var(--accent)" stopOpacity={0.01} />
+                    </linearGradient>
+                    <linearGradient id="dashReports" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--success)" stopOpacity={0.22} />
+                      <stop offset="100%" stopColor="var(--success)" stopOpacity={0.01} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid vertical={false} stroke="var(--border-subtle)" strokeDasharray="3 5" />
+                  <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} minTickGap={32} />
+                  <YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
+                  <Tooltip
+                    contentStyle={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)', borderRadius: 12, color: 'var(--text-primary)', fontSize: 12 }}
+                    labelStyle={{ color: 'var(--text-primary)', marginBottom: 6 }}
+                    cursor={{ stroke: 'var(--border-accent)' }}
+                  />
+                  <Line type="monotone" dataKey="previous_inspections" name="Обследования · прошлый период" stroke="var(--text-muted)" strokeOpacity={0.45} strokeDasharray="4 5" dot={false} strokeWidth={1.5} />
+                  <Line type="monotone" dataKey="previous_reports" name="Отчёты · прошлый период" stroke="var(--text-muted)" strokeOpacity={0.3} strokeDasharray="4 5" dot={false} strokeWidth={1.5} />
+                  <Area type="monotone" dataKey="inspections" name="Обследования" stroke="var(--accent)" strokeWidth={2.5} fill="url(#dashInspections)" activeDot={{ r: 4 }} />
+                  <Area type="monotone" dataKey="reports" name="Отчёты" stroke="var(--success)" strokeWidth={2.5} fill="url(#dashReports)" activeDot={{ r: 4 }} />
+                </ComposedChart>
               </ResponsiveContainer>
-            ) : (
-              <div className="flex items-center justify-center h-full text-app-text3">
-                {statsLoading ? (
-                  <div className="flex items-center gap-3">
-                    <div className="w-5 h-5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
-                    <span>Данные загружаются...</span>
-                  </div>
-                ) : (
-                  <span>Нет данных за выбранный период</span>
-                )}
-              </div>
-            )}
+            ) : <EmptyState text="За выбранный период работ пока нет" hint="Здесь появятся обследования и сформированные отчёты" />}
           </div>
+          <div className="dash-chart__foot">
+            <span><i className="is-dashed" />Пунктир — предыдущий период</span>
+            <span>Всего обследований: <strong>{number(data.kpis.inspections.current)}</strong></span>
+          </div>
+        </section>
+
+        <section className="dash-card dash-col-7 dash-tasks-card">
+          <CardHeader
+            title="Ближайшие задания"
+            subtitle={`${number(activeAssignments)} активных · сначала ближайшие сроки`}
+            icon={ClipboardList}
+            action={<a className="dash-link" href="#/assignments">Все задания<ArrowRight size={14} aria-hidden="true" /></a>}
+          />
+          {upcoming.length ? (
+            <div className="dash-tasks">
+              {upcoming.map((task) => (
+                <a className="dash-task" href="#/assignments" key={task.id}>
+                  <span className={`dash-task__mark is-${task.priority.toLowerCase()}`} />
+                  <span className="dash-task__main">
+                    <span className="dash-task__title">{task.equipment_name}</span>
+                    <span className="dash-task__meta"><span className="ind-mono">{task.equipment_code || 'Без кода'}</span><i />{getAssignmentTypeLabel(task.assignment_type)}</span>
+                    {task.assigned_to_name && <span className="dash-task__assignee"><User size={12} aria-hidden="true" />{task.assigned_to_name}</span>}
+                  </span>
+                  <span className="dash-task__side"><PriorityBadge priority={task.priority} /><DueLabel assignment={task} /></span>
+                </a>
+              ))}
+            </div>
+          ) : <EmptyState text={query ? 'По вашему запросу задания не найдены' : 'Активных заданий нет'} hint={query ? 'Попробуйте изменить поисковый запрос' : 'Новые задания появятся здесь автоматически'} />}
+        </section>
+
+        <div className="dash-col-5 dash-side-stack">
+          <section className="dash-card">
+            <CardHeader title="Нагрузка по заданиям" subtitle="Текущие активные назначения" icon={ClipboardList} />
+            <div className="dash-split">
+              <div>
+                <h3 className="dash-mini-title">По статусам</h3>
+                <Breakdown total={activeAssignments} items={[
+                  { key: 'PENDING', label: 'Ожидают', count: data.assignments.statuses.PENDING || 0, tone: 'is-blue' },
+                  { key: 'IN_PROGRESS', label: 'В работе', count: data.assignments.statuses.IN_PROGRESS || 0, tone: 'is-amber' },
+                ]} />
+              </div>
+              <div>
+                <h3 className="dash-mini-title">По приоритетам</h3>
+                <Breakdown total={activeAssignments} items={['URGENT', 'HIGH', 'NORMAL', 'LOW'].map((key) => ({
+                  key, label: PRIORITY_LABELS[key], count: data.assignments.priorities[key] || 0,
+                  tone: key === 'URGENT' ? 'is-red' : key === 'HIGH' ? 'is-amber' : key === 'NORMAL' ? 'is-blue' : 'is-muted',
+                }))} />
+              </div>
+            </div>
+          </section>
+
+          {isOperator && (
+            <section className="dash-card">
+              <CardHeader
+                title="Ближайшие поверки"
+                subtitle="Приборы со сроком до 30 дней"
+                icon={Gauge}
+                action={<a className="dash-link" href="#/verifications">Реестр<ArrowRight size={14} aria-hidden="true" /></a>}
+              />
+              {data.verifications.length ? (
+                <div className="dash-verifications">
+                  {data.verifications.slice(0, 4).map((item) => (
+                    <a href="#/verifications" key={item.id}>
+                      <span className={`dash-verification__icon ${item.days_until_expiry < 0 ? 'is-danger' : 'is-warning'}`}><Gauge size={16} aria-hidden="true" /></span>
+                      <span><strong>{item.name}</strong><small>{item.equipment_type} · {item.serial_number}</small></span>
+                      <span className={item.days_until_expiry < 0 ? 'is-danger' : 'is-warning'}>
+                        {item.days_until_expiry < 0 ? `${Math.abs(item.days_until_expiry)} дн. просрочено` : item.days_until_expiry === 0 ? 'Сегодня' : `${item.days_until_expiry} дн.`}
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              ) : <EmptyState text="Ближайших поверок нет" hint="Все приборы имеют действующие свидетельства" />}
+            </section>
+          )}
         </div>
 
-        <div className="sp-surface p-4 sm:p-6 flex flex-col sp-animate-in order-1 lg:order-2">
-          <h3 className="text-base sm:text-lg font-bold mb-4" style={{ color: 'var(--text-primary)' }}>Ближайшие задания</h3>
-          <div className="flex-1 overflow-y-auto space-y-3 pr-2">
-            {assignmentsLoading ? (
-              Array.from({ length: 3 }).map((_, i) => (
-                <div key={i} className="sp-surface-flat p-3 space-y-2">
-                  <div className="sp-skeleton h-4 w-3/4" />
-                  <div className="sp-skeleton h-3 w-1/2" />
-                  <div className="sp-skeleton h-3 w-1/3" />
-                </div>
-              ))
-            ) : upcomingAssignments.length > 0 ? (
-              upcomingAssignments.map(task => (
-                <div key={task.id} className="sp-surface-flat p-3 transition hover:border-[var(--border-accent)]">
-                  <div className="flex justify-between items-start mb-2 gap-2">
-                    <div className="flex-1 min-w-0">
-                      <span className="text-sm font-semibold block truncate" style={{ color: 'var(--text-primary)' }}>{task.equipment_name}</span>
-                      <span className="text-xs ind-mono" style={{ color: 'var(--text-muted)' }}>{task.equipment_code}</span>
-                    </div>
-                    {getPriorityBadge(task.priority)}
-                  </div>
-                  <div className="flex justify-between text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    <span>{getTypeLabel(task.assignment_type)}</span>
-                    {task.due_date && (
-                      <span className="flex items-center gap-1 ind-mono">
-                        <Calendar size={12} />
-                        {new Date(task.due_date).toLocaleDateString('ru-RU')}
-                      </span>
-                    )}
-                  </div>
-                  {task.assigned_to_name && (
-                    <div className="mt-2 text-xs flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
-                      <User size={12} />
-                      <span style={{ color: 'var(--text-secondary)' }}>{task.assigned_to_name}</span>
-                    </div>
-                  )}
-                </div>
-              ))
-            ) : (
-              <div className="text-center py-6" style={{ color: 'var(--text-muted)' }}>
-                <ClipboardList className="mx-auto mb-2 opacity-30" size={32} />
-                <p className="text-sm">Нет активных заданий</p>
-              </div>
-            )}
-          </div>
-          <a
-            href="#/assignments"
-            className="ind-btn ind-btn--primary w-full mt-4"
-          >
-            Перейти к заданиям
-          </a>
+        <section className="dash-card dash-col-7">
+          <CardHeader title="Последняя активность" subtitle={`События за ${data.meta.days} дней`} icon={Clock3} />
+          {activity.length ? (
+            <div className="dash-activity">
+              {activity.map((item) => {
+                const Icon = item.type === 'report' ? FileText : item.type === 'assignment' ? ClipboardList : ListChecks;
+                return (
+                  <a href={item.href} key={item.id} className="dash-activity__item">
+                    <span className={`dash-activity__icon is-${item.type}`}><Icon size={16} aria-hidden="true" /></span>
+                    <span className="dash-activity__main"><strong>{item.title}</strong><small>{item.subtitle}</small></span>
+                    <span className="dash-activity__status">{STATUS_LABELS[item.status] || item.status}</span>
+                    <time dateTime={item.at || undefined}>{item.at ? dateTime(item.at) : ''}</time>
+                  </a>
+                );
+              })}
+            </div>
+          ) : <EmptyState text={query ? 'События не найдены' : 'Событий за период нет'} hint={query ? 'Измените поисковый запрос' : 'Здесь появятся созданные задания, обследования и отчёты'} />}
+        </section>
+
+        <div className="dash-col-5 dash-side-stack">
+          <section className="dash-card">
+            <CardHeader title="Обследования по статусам" subtitle={`Созданы за ${data.meta.days} дней`} icon={ShieldCheck} />
+            <Breakdown total={inspectionStatusTotal} items={inspectionStatuses.map(([key, count]) => ({
+              key, label: STATUS_LABELS[key] || key, count,
+              tone: key === 'DRAFT' ? 'is-blue' : key === 'SIGNED' || key === 'APPROVED' || key === 'COMPLETED' ? 'is-green' : 'is-amber',
+            }))} />
+          </section>
+
+          <section className="dash-release">
+            <div className="dash-release__icon"><Sparkles size={20} aria-hidden="true" /></div>
+            <div className="dash-release__body">
+              <span className="dash-release__version">Версия {version}</span>
+              <h2>Что нового</h2>
+              <p>{DASHBOARD_WHATS_NEW_ITEMS[0]}</p>
+              <a href="#/changelog">Все изменения<ArrowRight size={14} aria-hidden="true" /></a>
+            </div>
+          </section>
         </div>
       </div>
     </div>

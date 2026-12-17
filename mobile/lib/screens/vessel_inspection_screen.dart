@@ -273,7 +273,13 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
         try {
           final restoredServer =
               !openingSaved && await _restoreServerInspection();
+          final serverGeometry = _checklist.baseVesselScheme?.geometry;
           final hadLocal = await _loadLocalPendingIfExists();
+          final localGeometry = _checklist.baseVesselScheme?.geometry;
+          final pendingGeometry = hadLocal && localGeometry != null &&
+              (serverGeometry == null || serverGeometry['operation_id'] != localGeometry['operation_id']);
+          updateShellPointNumbers(_checklist, baseRevision: pendingGeometry
+              ? localGeometry['base_revision'] as int? : null);
           if (openingSaved || hadLocal || restoredServer)
             await _renderSavedGeometry();
           if (!hadLocal &&
@@ -2139,7 +2145,7 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
           builder: (_) => VesselSchemeConstructorScreen(
             draftKey:
                 'vessel_constructor_${widget.equipment.id}_${_inspectionId ?? widget.assignmentId ?? 'new'}',
-            measuredPointIds: _checklist.thicknessMeasurements
+            measuredPointIds: _checklist.allThicknessMeasurements
                 .where((m) => m.thickness != null && m.schemePointId != null)
                 .map((m) => m.schemePointId!)
                 .toSet(),
@@ -2263,6 +2269,14 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
             for (final w in result.geometry['welds'] as List)
               w['id'] as String: w as Map
           };
+          for (final row in _checklist.weldInspections) {
+            final name = welds[row.weldId]?['designation'];
+            if (name is String) row.weldNumber = name;
+          }
+          for (final row in _checklist.hardnessTests) {
+            final name = welds[row.weldId]?['designation'];
+            if (name is String) row.weldNumber = name;
+          }
           for (final section in result.geometry['sections'] as List? ?? []) {
             if (section['kind'] == 'weld_profile' &&
                 ['ТВ', 'ТВЕРДОМЕТРИЯ', 'ТВЁРДОМЕТРИЯ']
@@ -2319,7 +2333,7 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
             p.elementName = ownerName;
             p.modelRevision = (result.geometry['revision'] as num).toInt();
             if (existing.isEmpty) schemePoints.add(p);
-            final rows = _checklist.thicknessMeasurements
+            final rows = _checklist.allThicknessMeasurements
                 .where((m) => m.schemePointId == id);
             if (rows.isEmpty) {
               _checklist.thicknessMeasurements.add(ThicknessMeasurement(
@@ -3454,6 +3468,10 @@ class _VesselInspectionScreenState extends State<VesselInspectionScreen>
     final page6 = _buildSinglePage(
       pageIndex: 6,
       child: InspectionMeasurementsSection(
+        onSaveConstructorMeasurement: () {
+          setState(() => _hasUnsavedChanges = true);
+          return _autoSaveDraft(force: true);
+        },
         onBeforeCalculation: _syncFormFieldsToChecklist,
         checklist: _checklist,
         controlSchemeImage: _controlSchemeImage,

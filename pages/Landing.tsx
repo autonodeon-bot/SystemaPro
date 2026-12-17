@@ -1,3 +1,4 @@
+import { useRelease } from '../contexts/ReleaseContext';
 ﻿import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -19,7 +20,7 @@ import {
   Database,
   Lock,
 } from 'lucide-react';
-import { APP_VERSION, SYSTEM_SHORT_NAME, PLATFORM_FULL_TITLE } from '../constants';
+import { SYSTEM_SHORT_NAME, PLATFORM_FULL_TITLE } from '../constants';
 import { useTheme } from '../contexts/ThemeContext';
 
 const FEATURES = [
@@ -113,6 +114,7 @@ const STATS = [
 ];
 
 const Landing: React.FC = () => {
+  const { version } = useRelease();
   const [mounted, setMounted] = useState(false);
   const { theme } = useTheme();
   const isDark = theme === 'dark';
@@ -188,7 +190,7 @@ const Landing: React.FC = () => {
           <p className="text-sm sm:text-base text-app-text3 max-w-2xl mx-auto mb-4">
             Техническое диагностирование и неразрушающий контроль оборудования на ОПО
           </p>
-          <p className="text-sm text-app-text3 mb-6">Версия {APP_VERSION}</p>
+          <p className="text-sm text-app-text3 mb-6">Версия {version}</p>
           <Link
             to="/login"
             className="inline-flex items-center gap-3 bg-accent hover:bg-blue-600 text-white font-semibold px-8 py-4 rounded-xl shadow-lg shadow-accent/25 hover:scale-105 active:scale-100 transition-all duration-300"

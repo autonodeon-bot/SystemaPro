@@ -11,9 +11,9 @@ import '../../services/image_resize_service.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as Path;
 import 'inspection_form_fields.dart';
-import '../vessel_drawing.dart';
 import 'thickness_defaults_editor.dart';
 import '../../screens/vessel_pressure_calculation_screen.dart';
+import '../../screens/constructor_uzt_screen.dart';
 
 class InspectionMeasurementsSection extends StatelessWidget {
   final VesselChecklist checklist;
@@ -25,6 +25,7 @@ class InspectionMeasurementsSection extends StatelessWidget {
   final void Function(int schemeIndex, List<ThicknessMeasurement> measurements,
       File? image)? onUztSchemeSave;
   final VoidCallback? onBeforeCalculation;
+  final Future<bool> Function() onSaveConstructorMeasurement;
 
   const InspectionMeasurementsSection({
     super.key,
@@ -33,12 +34,24 @@ class InspectionMeasurementsSection extends StatelessWidget {
     required this.equipment,
     required this.onStateChanged,
     required this.onThicknessSave,
+    required this.onSaveConstructorMeasurement,
     this.onUztSchemeSave,
     this.onBeforeCalculation,
   });
 
   @override
   Widget build(BuildContext context) {
+    final geometry = checklist.baseVesselScheme?.geometry;
+    final hasDrawing = geometry?['schema_version'] == 2;
+    final drawingIds = <String>{
+      if (hasDrawing)
+        for (final p
+            in (geometry!['control_points'] as List? ?? []).whereType<Map>())
+          if (p['id'] is String) p['id'] as String,
+    };
+    final manualRows = checklist.thicknessMeasurements
+        .where((m) => !drawingIds.contains(m.schemePointId))
+        .toList();
     final form =
         TechnicalReportFormRegistry.formForChecklist(checklist.reportFormId);
     return Column(
@@ -213,15 +226,25 @@ class InspectionMeasurementsSection extends StatelessWidget {
             onStateChanged();
           },
         ),
-        if (checklist.uztSchemes.isEmpty) ...[
-          _buildControlSchemePhoto(context),
-          buildAddItemButton('Открыть карту замеров', () async {
-            syncVesselMeasurementProjection(checklist);
+        if (hasDrawing)
+          buildAddItemButton('Ввести замеры по схеме конструктора', () {
+            Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => ConstructorUztScreen(
+                    checklist: checklist,
+                    saveDraft: onSaveConstructorMeasurement)));
+          }),
+        if ((!hasDrawing && checklist.uztSchemes.isEmpty) ||
+            (hasDrawing && manualRows.isNotEmpty)) ...[
+          if (!hasDrawing) _buildControlSchemePhoto(context),
+          buildAddItemButton(
+              hasDrawing
+                  ? 'Дополнительные замеры вне чертежа'
+                  : 'Открыть карту замеров', () async {
             final result = await context.push<Map<String, dynamic>>(
               '/thickness-measurement',
               extra: {
                 'schemeImage': controlSchemeImage,
-                'existingMeasurements': checklist.thicknessMeasurements,
+                'existingMeasurements': manualRows,
                 'equipment': equipment,
                 'thicknessDefaults': checklist.thicknessDefaults,
               },
@@ -233,24 +256,26 @@ class InspectionMeasurementsSection extends StatelessWidget {
                   result['measurements'] as List<ThicknessMeasurement>?;
               final image = result['image'] as File?;
               if (measurements != null) {
-                onThicknessSave(measurements, image);
+                onThicknessSave([
+                  ...checklist.thicknessMeasurements
+                      .where((m) => drawingIds.contains(m.schemePointId)),
+                  ...measurements,
+                ], hasDrawing ? null : image);
               }
             }
           }),
-          const SizedBox(height: 8),
-          buildAddItemButton('+ Добавить ещё одну схему контроля УЗТ',
-              () => _addUztScheme(context)),
-        ] else ...[
-          // Режим множественных схем
-          ...checklist.uztSchemes.asMap().entries.map((e) {
-            final idx = e.key;
-            final scheme = e.value;
-            return _buildUztSchemeCard(context, idx, scheme);
-          }),
-          const SizedBox(height: 8),
-          buildAddItemButton(
-              '+ Добавить схему контроля УЗТ', () => _addUztScheme(context)),
         ],
+        ...checklist.uztSchemes.asMap().entries.map((e) {
+          final idx = e.key;
+          final scheme = e.value;
+          return _buildUztSchemeCard(context, idx, scheme, drawingIds);
+        }),
+        const SizedBox(height: 8),
+        buildAddItemButton(
+            hasDrawing
+                ? 'Добавить дополнительную фотосхему'
+                : '+ Добавить схему контроля УЗТ',
+            () => _addUztScheme(context)),
       ],
     );
   }
@@ -258,7 +283,8 @@ class InspectionMeasurementsSection extends StatelessWidget {
   /// Добавить новую схему УЗТ
   Future<void> _addUztScheme(BuildContext context) async {
     // Если есть данные в старом поле — переносим в первую схему
-    if (checklist.uztSchemes.isEmpty &&
+    if (checklist.baseVesselScheme?.geometry?['schema_version'] != 2 &&
+        checklist.uztSchemes.isEmpty &&
         checklist.thicknessMeasurements.isNotEmpty) {
       final first = UztScheme(label: 'Схема 1');
       first.schemeImagePath = checklist.controlSchemeImage;
@@ -274,7 +300,11 @@ class InspectionMeasurementsSection extends StatelessWidget {
   }
 
   /// Карточка одной схемы УЗТ
-  Widget _buildUztSchemeCard(BuildContext context, int idx, UztScheme scheme) {
+  Widget _buildUztSchemeCard(
+      BuildContext context, int idx, UztScheme scheme, Set<String> drawingIds) {
+    final manual = scheme.measurements
+        .where((m) => !drawingIds.contains(m.schemePointId))
+        .toList();
     final schemeFile =
         scheme.schemeImagePath != null ? File(scheme.schemeImagePath!) : null;
     final fileExists = schemeFile != null && schemeFile.existsSync();
@@ -318,6 +348,8 @@ class InspectionMeasurementsSection extends StatelessWidget {
                       message:
                           'Удалить схему "${scheme.label}" со всеми замерами?');
                   if (ok) {
+                    checklist.thicknessMeasurements.addAll(scheme.measurements
+                        .where((m) => drawingIds.contains(m.schemePointId)));
                     checklist.uztSchemes.removeAt(idx);
                     onStateChanged();
                   }
@@ -366,7 +398,7 @@ class InspectionMeasurementsSection extends StatelessWidget {
                     '/thickness-measurement',
                     extra: {
                       'schemeImage': fileExists ? schemeFile : null,
-                      'existingMeasurements': scheme.measurements,
+                      'existingMeasurements': manual,
                       'equipment': equipment,
                       'thicknessDefaults': checklist.thicknessDefaults,
                     },
@@ -379,7 +411,11 @@ class InspectionMeasurementsSection extends StatelessWidget {
                         result['measurements'] as List<ThicknessMeasurement>?;
                     final image = result['image'] as File?;
                     if (measurements != null) {
-                      scheme.measurements = measurements;
+                      scheme.measurements = [
+                        ...scheme.measurements
+                            .where((m) => drawingIds.contains(m.schemePointId)),
+                        ...measurements,
+                      ];
                     }
                     if (image != null) {
                       scheme.schemeImagePath = image.path;
@@ -391,7 +427,7 @@ class InspectionMeasurementsSection extends StatelessWidget {
                   }
                 },
                 icon: const Icon(Icons.grid_on, size: 16),
-                label: Text('Карта замеров (${scheme.measurements.length})'),
+                label: Text('Карта замеров (${manual.length})'),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.mutedText(context),
                   side: BorderSide(color: AppColors.border(context)),
